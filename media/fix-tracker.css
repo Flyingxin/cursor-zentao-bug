@@ -338,6 +338,81 @@ button.btn-sm {
   font-size: 12px;
 }
 
+.log-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tree-product {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  overflow: hidden;
+}
+
+.tree-product-head,
+.tree-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.tree-product-head {
+  padding: 10px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.tree-product-head:hover {
+  background: color-mix(in srgb, var(--vscode-list-hoverBackground) 80%, transparent);
+}
+
+.tree-twistie {
+  flex-shrink: 0;
+  width: 14px;
+  margin-top: 2px;
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--muted);
+  text-align: center;
+}
+
+.tree-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tree-product-children {
+  display: none;
+  padding: 0 8px 8px 12px;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--vscode-editor-background) 55%, transparent);
+}
+
+.tree-product.open .tree-product-children {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+}
+
+.tree-bug {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  overflow: hidden;
+}
+
+.badge.product {
+  color: var(--vscode-foreground);
+  border-color: color-mix(in srgb, var(--vscode-focusBorder) 50%, var(--line));
+  font-weight: 600;
+}
+
 .bug-head {
   display: flex;
   flex-direction: column;
@@ -348,6 +423,14 @@ button.btn-sm {
 }
 
 .bug.open .bug-head { border-bottom-color: var(--line); }
+
+.tree-bug .bug-head {
+  padding: 8px;
+}
+
+.tree-bug .bug-head:hover {
+  background: color-mix(in srgb, var(--vscode-list-hoverBackground) 70%, transparent);
+}
 
 .bug-meta {
   display: flex;

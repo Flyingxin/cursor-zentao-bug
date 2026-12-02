@@ -18,14 +18,14 @@ export const PROMPT_TIPS: PromptTip[] = [
     title: "按已粘贴的 Bug 详情处理",
     description: "已粘贴侧边栏提示词时用",
     prompt:
-      "请根据我刚粘贴的禅道 Bug 详情处理：先做需求合理性与前端/后端/数据库分层分析；再按提示词中的开发角色判断能否直接改。凡存疑写入 .cursor/zentao-fix-log.json 并等待确认。",
+      "请根据我刚粘贴的禅道 Bug 详情处理：先做需求合理性与前端/后端/数据库分层分析；再按提示词中的开发角色判断能否直接改。凡存疑按提示词【修复跟进日志】写入当前工作区 `.cursor/zentao-fix-log.json` 并等待确认。",
   },
   {
     id: "record-pending",
     title: "记录待确认项",
     description: "任何存疑都要落盘",
     prompt:
-      "请把下面存疑写入 .cursor/zentao-fix-log.json（by=ai，kind=pending_confirm，写清 category 与分层判断），等待我确认后再改代码：\n{原因描述}",
+      "请把下面存疑写入当前工作区根目录下的 `.cursor/zentao-fix-log.json`（by=ai，kind=pending_confirm，写清 category 与分层判断；文件不存在则先建 version=1 空 bugs），等待我确认后再改代码：\n{原因描述}",
   },
   {
     id: "requirement-doubt",
@@ -49,6 +49,13 @@ export const PROMPT_TIPS: PromptTip[] = [
       "该 Bug 需前端+后端（或再加数据库）联动修改。请写入 zentao-fix-log（category=cross_layer），写清各端改动点与建议顺序，然后跳过改代码，等待我确认协作方式或是否授权一并修改。",
   },
   {
+    id: "from-doubt-log",
+    title: "从存疑日志继续（推荐点侧边栏按钮）",
+    description: "在「修复跟进」时间线的存疑条目上点「复制提示词」",
+    prompt:
+      "（请到侧边栏「修复跟进」展开对应 Bug，在待确认存疑条目上点「复制提示词」，再粘贴到对话。）",
+  },
+  {
     id: "confirm-and-fix",
     title: "确认思路并继续修复",
     description: "确认后让 AI 落盘并动手",
@@ -60,6 +67,6 @@ export const PROMPT_TIPS: PromptTip[] = [
     title: "标记修复成功",
     description: "改完后补成功记录",
     prompt:
-      "已按确认思路改完。请在 .cursor/zentao-fix-log.json 追加 fix_success（写清改动要点）并向我汇报。",
+      "已按确认思路改完。请在当前工作区 `.cursor/zentao-fix-log.json` 追加 fix_success（写清改动要点）并向我汇报。",
   },
 ];

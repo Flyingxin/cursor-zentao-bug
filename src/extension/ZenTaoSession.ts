@@ -296,6 +296,8 @@ export class ZenTaoSession {
       await this.setDevRole(role);
     }
     const summary = await this.getBugDetail(bugId, productName);
+    const workspaceRoot =
+      vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     const prompt = buildFixPrompt(summary, {
       productName: summary.productName || productName,
       baseUrl: this.client.getBaseUrl(),
@@ -303,6 +305,7 @@ export class ZenTaoSession {
       roleLabel: this.devRoleLabel,
       frontendPath: this.frontendPath,
       backendPath: this.backendPath,
+      workspaceRoot,
     });
     return { prompt, summary };
   }

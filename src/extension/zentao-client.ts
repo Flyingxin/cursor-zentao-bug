@@ -1,3 +1,5 @@
+import { buildFixLogSpecSection } from "./fixLogSpec.js";
+
 export type ZenTaoConfig = {
   baseUrl: string;
   account: string;
@@ -322,6 +324,8 @@ export function buildFixPrompt(
     roleLabel?: string;
     frontendPath?: string;
     backendPath?: string;
+    /** 当前工作区根目录绝对路径；用于提示本机日志文件位置 */
+    workspaceRoot?: string;
   } = {},
 ): string {
   const productName =
@@ -338,8 +342,10 @@ export function buildFixPrompt(
   const lines: string[] = [
     "请按禅道 Bug 工作流处理下面这个 Bug（先分析再改，不要一上来就改代码）。",
     `- 当前开发角色：${roleLabel}${role ? `（${role}）` : ""}。`,
-    "- 严格遵循提示词中的【分析顺序】与【存疑规范】；凡存疑必须先写入工作区 `.cursor/zentao-fix-log.json`（pending_confirm），并立刻跳过改代码，等待我确认；不要只在聊天里提疑问，也不要先改一半。",
+    "- 严格遵循提示词中的【分析顺序】、【存疑规范】与【修复跟进日志】；凡存疑必须先按规范写入日志文件（pending_confirm），并立刻跳过改代码，等待我确认；不要只在聊天里提疑问，也不要先改一半。",
     "- 改完后向我汇报：分层结论、原因、改动与验证方式。",
+    "",
+    buildFixLogSpecSection({ workspaceRoot: options.workspaceRoot }),
     "",
     `产品：${productName || "（未知）"}`,
     `Bug：#${summary.id} ${summary.title}`,

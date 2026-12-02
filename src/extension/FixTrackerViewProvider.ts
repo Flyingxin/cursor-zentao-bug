@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { buildDoubtPrompt } from "./doubtPrompt.js";
 import type { BugSummary } from "./zentao-client.js";
 import { FixLogStore } from "./fixLogStore.js";
 import { ZenTaoSession } from "./ZenTaoSession.js";
@@ -291,6 +292,52 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
         void pick;
         break;
       }
+      case "copyDoubtPrompt": {
+        const bugRecordId = String(message.bugRecordId ?? "");
+        const entryId = String(message.entryId ?? "");
+        const role = String(message.role ?? "") || this.session.devRole;
+        await this.session.setDevRole(role);
+        const bug = this.store.data.bugs.find((b) => b.id === bugRecordId);
+        const entry = bug?.timeline.find((e) => e.id === entryId);
+        if (!bug || !entry) {
+          void vscode.window.showErrorMessage("未找到对应存疑记录");
+          break;
+        }
+        if (
+          role === "fullstack" &&
+          entry.category === "cross_layer" &&
+          !this.session.hasFullstackPaths()
+        ) {
+          void vscode.window.showWarningMessage(
+            "该存疑为多端联动：全栈请先补齐前后端项目路径，再复制提示词继续修改。",
+          );
+          if (this.view) {
+            await this.view.webview.postMessage({
+              type: "roleState",
+              role: this.session.devRole,
+              roleLabel: this.session.devRoleLabel,
+              frontendPath: this.session.frontendPath,
+              backendPath: this.session.backendPath,
+              requirePaths: true,
+            });
+          }
+          // 仍允许复制「仅讨论/确认」提示词，但会标注路径未齐
+        }
+        const prompt = buildDoubtPrompt({
+          bug,
+          entry,
+          role: this.session.devRole,
+          roleLabel: this.session.devRoleLabel,
+          frontendPath: this.session.frontendPath,
+          backendPath: this.session.backendPath,
+          workspaceRoot: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+        });
+        await vscode.env.clipboard.writeText(prompt);
+        void vscode.window.showInformationMessage(
+          `已复制存疑提示词：Bug #${bug.bugId} / ${CATEGORY_LABELS[entry.category] || entry.category}。请到 Agent Ctrl+V。`,
+        );
+        break;
+      }
       case "refreshLog":
         await this.store.reload();
         this.postLogData();
@@ -580,7 +627,7 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
     </div>
 
     <input class="search" id="search" placeholder="搜索产品 / Bug 号 / 标题" />
-    <div class="empty" id="empty">暂无记录。AI 存疑时会写入 .cursor/zentao-fix-log.json。</div>
+    <div class="empty" id="empty">暂无记录。AI 存疑时会写入 .cursor/zentao-fix-log.json。有记录后按「产品 → Bug」树状展开查看。</div>
     <div id="list"></div>
   </section>
 

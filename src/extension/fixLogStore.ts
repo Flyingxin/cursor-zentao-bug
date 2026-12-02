@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
+import { FIX_LOG_RELATIVE_POSIX } from "./fixLogSpec.js";
 import type {
   BugFixRecord,
   EntryStatus,
@@ -12,7 +13,10 @@ import type {
   TimelineKind,
 } from "./types.js";
 
-export const LOG_RELATIVE_PATH = path.join(".cursor", "zentao-fix-log.json");
+/** 本机路径分隔符写法；提示词请用 FIX_LOG_RELATIVE_POSIX。 */
+export const LOG_RELATIVE_PATH = path.join(
+  ...FIX_LOG_RELATIVE_POSIX.split("/"),
+);
 
 function emptyStore(): FixLogStoreFile {
   return { version: 1, bugs: [] };

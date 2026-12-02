@@ -5,6 +5,8 @@
     {
       openBugId: null,
       openBugCardId: null,
+      /** @type {Record<string, boolean>} 产品节点展开状态；未记录时按是否有待确认默认展开 */
+      productOpen: {},
       showForm: false,
       tab: "bugs",
       productId: "all",
@@ -306,49 +308,138 @@
     return `${bug.product} ${bug.bugId} ${bug.bugTitle}`.toLowerCase().includes(q);
   }
 
+  function productLabel(bug) {
+    return (bug.product || "").trim() || "未命名产品";
+  }
+
+  function groupBugsByProduct(items) {
+    /** @type {Map<string, any[]>} */
+    const map = new Map();
+    for (const bug of items) {
+      const key = productLabel(bug);
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(bug);
+    }
+    for (const list of map.values()) {
+      list.sort(
+        (a, b) =>
+          new Date(b.updatedAt || 0).getTime() -
+          new Date(a.updatedAt || 0).getTime(),
+      );
+    }
+    return [...map.entries()].sort((a, b) =>
+      a[0].localeCompare(b[0], "zh-CN"),
+    );
+  }
+
+  function isProductExpanded(product, waitTotal, hasSearch) {
+    if (!state.productOpen) state.productOpen = {};
+    if (Object.prototype.hasOwnProperty.call(state.productOpen, product)) {
+      return !!state.productOpen[product];
+    }
+    // 默认：有待确认，或正在搜索时展开
+    return waitTotal > 0 || hasSearch;
+  }
+
+  function toggleProduct(product, nextOpen) {
+    if (!state.productOpen) state.productOpen = {};
+    state.productOpen[product] = nextOpen;
+    vscode.setState(state);
+    renderLog();
+  }
+
+  function renderLogBugNode(bug) {
+    const open = state.openBugId === bug.id;
+    const wait = waitingCount(bug);
+    const root = document.createElement("article");
+    root.className = `bug tree-bug${open ? " open" : ""}`;
+
+    const head = document.createElement("div");
+    head.className = "bug-head";
+    head.innerHTML = `
+      <div class="tree-row">
+        <span class="tree-twistie" aria-hidden="true">${open ? "▼" : "▶"}</span>
+        <div class="tree-main">
+          <div class="bug-meta">
+            <span class="badge">Bug #${escapeHtml(String(bug.bugId))}</span>
+            ${wait ? `<span class="badge wait">${wait} 项待确认</span>` : ""}
+          </div>
+          <div class="bug-title">${escapeHtml(bug.bugTitle || "（无标题）")}</div>
+          <div class="bug-sub">更新于 ${formatTime(bug.updatedAt)}</div>
+        </div>
+      </div>
+    `;
+    head.addEventListener("click", () => {
+      state.openBugId = open ? null : bug.id;
+      vscode.setState(state);
+      renderLog();
+    });
+
+    const timeline = document.createElement("div");
+    timeline.className = "timeline";
+    const entries = [...(bug.timeline || [])].sort(
+      (a, b) => new Date(a.at).getTime() - new Date(b.at).getTime(),
+    );
+    if (!entries.length) {
+      timeline.innerHTML = `<div class="empty">暂无时间线。</div>`;
+    } else {
+      for (const entry of entries) timeline.appendChild(renderEntry(bug, entry));
+    }
+
+    root.append(head, timeline);
+    return root;
+  }
+
   function renderLog() {
     const q = (els.search.value || "").trim().toLowerCase();
     const items = (logStore.bugs || []).filter((b) => matchesSearch(b, q));
     els.list.innerHTML = "";
     els.empty.style.display = items.length ? "none" : "block";
+    if (!items.length) return;
 
-    for (const bug of items) {
-      const open = state.openBugId === bug.id;
-      const wait = waitingCount(bug);
-      const root = document.createElement("article");
-      root.className = `bug${open ? " open" : ""}`;
+    const groups = groupBugsByProduct(items);
+    const tree = document.createElement("div");
+    tree.className = "log-tree";
+
+    for (const [product, bugsInProduct] of groups) {
+      const waitTotal = bugsInProduct.reduce(
+        (sum, b) => sum + waitingCount(b),
+        0,
+      );
+      const expanded = isProductExpanded(product, waitTotal, Boolean(q));
+
+      const productNode = document.createElement("section");
+      productNode.className = `tree-product${expanded ? " open" : ""}`;
 
       const head = document.createElement("div");
-      head.className = "bug-head";
+      head.className = "tree-product-head";
       head.innerHTML = `
-        <div class="bug-meta">
-          <span class="badge">${escapeHtml(bug.product || "未命名产品")}</span>
-          <span class="badge">Bug #${escapeHtml(String(bug.bugId))}</span>
-          ${wait ? `<span class="badge wait">${wait} 项待确认</span>` : ""}
+        <span class="tree-twistie" aria-hidden="true">${expanded ? "▼" : "▶"}</span>
+        <div class="tree-main">
+          <div class="bug-meta">
+            <span class="badge product">${escapeHtml(product)}</span>
+            <span class="badge">${bugsInProduct.length} 个 Bug</span>
+            ${waitTotal ? `<span class="badge wait">${waitTotal} 项待确认</span>` : ""}
+          </div>
         </div>
-        <div class="bug-title">${escapeHtml(bug.bugTitle || "（无标题）")}</div>
-        <div class="bug-sub">更新于 ${formatTime(bug.updatedAt)}</div>
       `;
       head.addEventListener("click", () => {
-        state.openBugId = open ? null : bug.id;
-        vscode.setState(state);
-        renderLog();
+        toggleProduct(product, !expanded);
       });
 
-      const timeline = document.createElement("div");
-      timeline.className = "timeline";
-      const entries = [...(bug.timeline || [])].sort(
-        (a, b) => new Date(a.at).getTime() - new Date(b.at).getTime(),
-      );
-      if (!entries.length) {
-        timeline.innerHTML = `<div class="empty">暂无时间线。</div>`;
-      } else {
-        for (const entry of entries) timeline.appendChild(renderEntry(bug, entry));
+      const children = document.createElement("div");
+      children.className = "tree-product-children";
+      if (expanded) {
+        for (const bug of bugsInProduct) {
+          children.appendChild(renderLogBugNode(bug));
+        }
       }
 
-      root.append(head, timeline);
-      els.list.appendChild(root);
+      productNode.append(head, children);
+      tree.appendChild(productNode);
     }
+
+    els.list.appendChild(tree);
   }
 
   function renderEntry(bug, entry) {
@@ -375,24 +466,38 @@
     if (entry.kind === "pending_confirm" && entry.status === "waiting") {
       const actions = document.createElement("div");
       actions.className = "entry-actions";
+
+      const copyBtn = document.createElement("button");
+      copyBtn.className = "primary btn-sm";
+      copyBtn.textContent = "复制提示词";
+      copyBtn.title = "复制为 AI 提示词，粘贴到对话继续处理该存疑";
+      copyBtn.addEventListener("click", () => {
+        post("copyDoubtPrompt", {
+          bugRecordId: bug.id,
+          entryId: entry.id,
+          role: els.roleSelect?.value || state.role || "frontend",
+        });
+      });
+
       const confirmBtn = document.createElement("button");
-      confirmBtn.className = "primary";
+      confirmBtn.className = "btn-sm";
       confirmBtn.textContent = "确认思路";
       confirmBtn.addEventListener("click", () => {
         post("confirmEntry", { bugRecordId: bug.id, entryId: entry.id });
       });
       const fixedBtn = document.createElement("button");
+      fixedBtn.className = "btn-sm";
       fixedBtn.textContent = "标记已修复";
       fixedBtn.addEventListener("click", () => {
         post("markFixed", { bugRecordId: bug.id, entryId: entry.id });
       });
       const cancelBtn = document.createElement("button");
-      cancelBtn.className = "ghost";
+      cancelBtn.className = "ghost btn-sm";
       cancelBtn.textContent = "取消";
       cancelBtn.addEventListener("click", () => {
         post("cancelEntry", { bugRecordId: bug.id, entryId: entry.id });
       });
-      actions.append(confirmBtn, fixedBtn, cancelBtn);
+      actions.append(copyBtn, confirmBtn, fixedBtn, cancelBtn);
       el.appendChild(actions);
     }
 

@@ -104,13 +104,15 @@ description: >-
 3. **凡有存疑 → 写日志 → 跳过改代码**（可同时存在多条 pending）。
 4. 用户确认 → `user_confirm` → 再改代码 → `fix_success` → 汇报。
 
-## 修复跟进日志
+## 修复跟进日志（文件桥）
 
-路径：`.cursor/zentao-fix-log.json`
-
+- **通用相对路径（任何人安装扩展都正确）**：当前工作区根目录下的 `.cursor/zentao-fix-log.json`
+- 不要写死本机盘符/用户目录；换机器只要打开对应工作区即可
+- 侧边栏「修复跟进」监听此文件；AI 写入后自动刷新
 - `bugs[].id` = `{产品名}#{bugId}`
-- 字段：`id, at, by(ai|user), kind, category, title, detail, status`
-- 文件不存在时建 `{ "version": 1, "bugs": [] }`，只追加。
+- 时间线字段：`id, at, by(ai|user), kind, category, title, detail, status`（可选 `relatedEntryId`）
+- `kind`：`pending_confirm` | `user_confirm` | `fix_success` | `note`
+- 文件不存在时建 `{ "version": 1, "bugs": [] }`，只追加
 
 ## 汇报模板
 
