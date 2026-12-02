@@ -1,5 +1,7 @@
 node_modules/
+out/
 dist/
 .env
 *.log
+*.vsix
 .DS_Store

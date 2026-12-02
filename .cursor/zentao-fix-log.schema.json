@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ZenTao Fix Log",
+  "type": "object",
+  "required": ["version", "bugs"],
+  "properties": {
+    "version": { "const": 1 },
+    "bugs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "product", "bugId", "bugTitle", "createdAt", "updatedAt", "timeline"],
+        "properties": {
+          "id": { "type": "string", "description": "product#bugId" },
+          "product": { "type": "string" },
+          "bugId": { "type": "string" },
+          "bugTitle": { "type": "string" },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" },
+          "timeline": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "at", "by", "kind", "category", "title", "detail", "status"],
+              "properties": {
+                "id": { "type": "string" },
+                "at": { "type": "string", "format": "date-time" },
+                "by": { "enum": ["ai", "user"] },
+                "kind": {
+                  "enum": ["pending_confirm", "user_confirm", "fix_success", "note"]
+                },
+                "category": {
+                  "enum": [
+                    "approach_change",
+                    "backend_api_missing",
+                    "backend_logic",
+                    "frontend_field_missing",
+                    "frontend_field_wrong",
+                    "other"
+                  ]
+                },
+                "title": { "type": "string" },
+                "detail": { "type": "string" },
+                "status": {
+                  "enum": ["waiting", "confirmed", "fixed", "cancelled"]
+                },
+                "relatedEntryId": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

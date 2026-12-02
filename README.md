@@ -1,59 +1,44 @@
-# cursor-zentao-bug
+# 禅道 Bug 修复跟进（Cursor / VS Code 扩展）
 
-禅道企业版 Bug **查询** MCP Server，供 Cursor Agent 拉取 Bug 信息并在本地改代码。
+侧边栏登录禅道、筛选产品/人员/优先级、以卡片查看 Bug，并一键复制含详情与图片 URL 的修复提示词。存疑通过 `.cursor/zentao-fix-log.json` 时间线跟踪。
 
-**明确不做**：解决 / 关闭禅道 Bug。改完后由 Agent 向用户汇报，用户自行在禅道点解决。
+**明确不做**：在禅道点解决 / 关闭 Bug；不提供 MCP Server。
 
 ## 功能
 
-| MCP 工具 | 说明 |
-|----------|------|
-| `zentao_get_bug` | 按 Bug ID 获取详情 |
-| `zentao_list_product_bugs` | 按产品分页列 Bug |
-| `zentao_list_products` | 列出产品 |
+| 视图 | 作用 |
+|------|------|
+| **修复跟进** | 登录禅道 → 筛产品/状态/人员/优先级 → Bug 卡片（展开详情 / 开窗口 / 复制提示词）；以及存疑时间线 |
+| **能力提示词** | 可复制的对话提示词 |
 
-认证：运行时由用户输入账号密码（`zentao_login`），再走会话接口（`/?mode=getconfig` → `POST /user-login.json` → `bug-view-{id}.json`）。
+- 账号密码仅存本机 `SecretStorage`，不会写入提示词。
+- 工作区日志：`.cursor/zentao-fix-log.json`（AI 与侧边栏共用；**凡存疑必须写入**）。
 
-- 凭证**只存在当前 MCP 进程内存**，不要写进 `mcp.json` / 仓库。
-- 客户端若支持 MCP 表单弹窗，`zentao_login` 无参即可弹出输入框；否则 Agent 在对话里向你要账号密码再传入工具。
-- 站点 `https://zentao.shlongyi.cn`（约 15.2）标准 REST `/api.php/v1/tokens` 不可用；`/qa/` 只是测试模块页。
-
-## 准备
+## 安装 / 更新
 
 ```bash
 npm install
-npm run build
+npm run ext:update
 ```
 
-## 接入 Cursor
+然后在 Cursor：`Ctrl+Shift+P` → **Developer: Reload Window**。
 
-只需配置地址（可选）与启动命令，**不必**写账号密码：
+| 命令 | 作用 |
+|------|------|
+| `npm run ext:update` | 编译 + 打 VSIX + 安装到 Cursor（推荐） |
+| `npm run build` | 只编译扩展 |
+| `npm run watch:extension` | 监听编译（可配合 F5） |
 
-```json
-{
-  "mcpServers": {
-    "zentao-bug": {
-      "command": "node",
-      "args": ["C:/userData/me/cursor-zentao-bug/dist/index.js"],
-      "env": {
-        "ZENTAO_URL": "https://zentao.shlongyi.cn"
-      }
-    }
-  }
-}
-```
+也可打开本仓库按 `F5` 启动扩展开发主机。
 
-配置后重启 MCP，对话里说「登录禅道」或「查 Bug 1234」——未登录时会请你输入账号密码。
+## 使用流程
+
+1. 活动栏打开 **禅道 Bug**
+2. 登录 → 选择产品 → 刷新列表
+3. 在 Bug 卡片上：**展开详情** / **开窗口查看** / **复制提示词**
+4. 到 Agent 对话 `Ctrl+V`，按 skill 修复
+5. 有存疑时 AI 写入修复跟进日志，确认后再继续
 
 ## 项目 Skill
 
-仓库内已带 `.cursor/skills/zentao-bug/SKILL.md`：在对应业务项目中复制该 skill，或把本仓库作为规则来源，Agent 会按「查询 → 改代码 → 汇报用户、不点解决」执行。
-
-## 本地运行
-
-```bash
-npm run build
-npm start
-```
-
-stdio MCP，需由 Cursor 拉起；直接跑起来后会等待标准输入。
+`.cursor/skills/zentao-bug/SKILL.md`：粘贴提示词修 Bug 时，强制「存疑落盘、不点解决」。

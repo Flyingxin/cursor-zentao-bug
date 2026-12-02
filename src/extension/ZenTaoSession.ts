@@ -1,0 +1,197 @@
+import * as vscode from "vscode";
+import {
+  ZenTaoClient,
+  buildFixPrompt,
+  summarizeBug,
+  type BugSummary,
+} from "./zentao-client.js";
+
+const SECRET_ACCOUNT = "zentao.account";
+const SECRET_PASSWORD = "zentao.password";
+const STATE_BASE_URL = "zentao.baseUrl";
+const DEFAULT_BASE_URL = "https://zentao.shlongyi.cn";
+
+export type ProductItem = { id: string; name: string; status?: string };
+export type BugListItem = {
+  id: string;
+  title: string;
+  status: string;
+  assignedTo: string;
+  severity: string;
+  priority: string;
+};
+
+export class ZenTaoSession {
+  private client: ZenTaoClient;
+  private ready = false;
+
+  constructor(private readonly context: vscode.ExtensionContext) {
+    const baseUrl =
+      this.context.globalState.get<string>(STATE_BASE_URL) || DEFAULT_BASE_URL;
+    this.client = new ZenTaoClient({ baseUrl });
+  }
+
+  get baseUrl(): string {
+    return this.client.getBaseUrl();
+  }
+
+  get account(): string {
+    return this.client.getAccount();
+  }
+
+  isLoggedIn(): boolean {
+    return this.ready && this.client.isLoggedIn();
+  }
+
+  async tryRestore(): Promise<boolean> {
+    const account = await this.context.secrets.get(SECRET_ACCOUNT);
+    const password = await this.context.secrets.get(SECRET_PASSWORD);
+    const baseUrl =
+      this.context.globalState.get<string>(STATE_BASE_URL) || DEFAULT_BASE_URL;
+    this.client.setBaseUrl(baseUrl);
+    if (!account || !password) {
+      this.ready = false;
+      return false;
+    }
+    try {
+      await this.client.loginWithCredentials(account, password);
+      this.ready = true;
+      return true;
+    } catch {
+      this.ready = false;
+      return false;
+    }
+  }
+
+  async login(input: {
+    baseUrl: string;
+    account: string;
+    password: string;
+  }): Promise<void> {
+    const baseUrl = (input.baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
+    await this.context.globalState.update(STATE_BASE_URL, baseUrl);
+    await this.context.secrets.store(SECRET_ACCOUNT, input.account.trim());
+    await this.context.secrets.store(SECRET_PASSWORD, input.password);
+    this.client.setBaseUrl(baseUrl);
+    await this.client.loginWithCredentials(input.account.trim(), input.password);
+    this.ready = true;
+  }
+
+  async logout(): Promise<void> {
+    this.client.clearCredentials();
+    this.ready = false;
+    await this.context.secrets.delete(SECRET_ACCOUNT);
+    await this.context.secrets.delete(SECRET_PASSWORD);
+  }
+
+  private ensureReady(): void {
+    if (!this.isLoggedIn()) {
+      throw new Error("尚未登录禅道，请先在侧边栏登录");
+    }
+  }
+
+  async listProducts(): Promise<ProductItem[]> {
+    this.ensureReady();
+    const result = await this.client.listProducts(1, 100);
+    return (result.products ?? []).map((p) => ({
+      id: String(p.id),
+      name: p.name,
+      status: p.status,
+    }));
+  }
+
+  async listBugs(input: {
+    productId: string;
+    page?: number;
+    limit?: number;
+    status?: string;
+    assignee?: string;
+    priority?: string;
+  }): Promise<{
+    page: number;
+    total: number;
+    limit: number;
+    bugs: BugListItem[];
+    assignees: string[];
+    priorities: string[];
+  }> {
+    this.ensureReady();
+    const page = input.page ?? 1;
+    const limit = input.limit ?? 100;
+    const status = input.status || "unclosed";
+    const result = await this.client.listProductBugs(Number(input.productId), {
+      page,
+      limit,
+      status,
+    });
+
+    let bugs = result.bugs.map((bug) => {
+      const summary = summarizeBug(bug, this.client.getBaseUrl(), result.users);
+      return {
+        id: String(summary.id),
+        title: summary.title,
+        status: summary.status,
+        assignedTo: summary.assignedTo || "未指派",
+        severity: String(summary.severity ?? ""),
+        priority: String(summary.priority ?? ""),
+      };
+    });
+
+    const assigneesFromBugs = bugs.map((b) => b.assignedTo).filter(Boolean);
+    const assigneesFromUsers = Object.values(result.users || {}).filter(Boolean);
+    const assignees = [
+      ...new Set([...assigneesFromUsers, ...assigneesFromBugs]),
+    ].sort((a, b) => {
+      if (a === "未指派") return 1;
+      if (b === "未指派") return -1;
+      return a.localeCompare(b, "zh-CN");
+    });
+
+    const priorities = [
+      ...new Set(
+        bugs
+          .map((b) => b.priority)
+          .filter((p) => p !== "" && p !== "undefined" && p !== "null"),
+      ),
+    ].sort((a, b) => Number(a) - Number(b));
+
+    if (input.assignee && input.assignee !== "all") {
+      bugs = bugs.filter((b) => b.assignedTo === input.assignee);
+    }
+    if (input.priority && input.priority !== "all") {
+      bugs = bugs.filter((b) => String(b.priority) === String(input.priority));
+    }
+
+    return {
+      page: result.page,
+      total: result.total,
+      limit: result.limit,
+      bugs,
+      assignees,
+      priorities,
+    };
+  }
+
+  async getBugDetail(
+    bugId: string,
+    productName = "",
+  ): Promise<BugSummary> {
+    this.ensureReady();
+    const bug = await this.client.getBug(Number(bugId));
+    const summary = summarizeBug(bug, this.client.getBaseUrl());
+    summary.productName = productName || String(summary.product || "");
+    return summary;
+  }
+
+  async buildBugFixPrompt(
+    bugId: string,
+    productName: string,
+  ): Promise<{ prompt: string; summary: BugSummary }> {
+    const summary = await this.getBugDetail(bugId, productName);
+    const prompt = buildFixPrompt(summary, {
+      productName: summary.productName || productName,
+      baseUrl: this.client.getBaseUrl(),
+    });
+    return { prompt, summary };
+  }
+}

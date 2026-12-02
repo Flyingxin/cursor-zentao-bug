@@ -1,0 +1,504 @@
+import * as vscode from "vscode";
+import type { BugSummary } from "./zentao-client.js";
+import { FixLogStore } from "./fixLogStore.js";
+import { ZenTaoSession } from "./ZenTaoSession.js";
+import {
+  CATEGORY_LABELS,
+  KIND_LABELS,
+  type IssueCategory,
+  type TimelineAuthor,
+} from "./types.js";
+
+export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
+  static readonly viewType = "zentaoBug.fixTracker";
+
+  private view?: vscode.WebviewView;
+  private selectedProductId = "";
+  private selectedProductName = "";
+  private detailPanels = new Map<string, vscode.WebviewPanel>();
+
+  constructor(
+    private readonly extensionUri: vscode.Uri,
+    private readonly store: FixLogStore,
+    private readonly session: ZenTaoSession,
+  ) {
+    this.store.onDidChange(() => this.postLogData());
+  }
+
+  resolveWebviewView(
+    webviewView: vscode.WebviewView,
+    _context: vscode.WebviewViewResolveContext,
+    _token: vscode.CancellationToken,
+  ): void {
+    this.view = webviewView;
+    webviewView.webview.options = {
+      enableScripts: true,
+      localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, "media")],
+    };
+    webviewView.webview.html = this.getHtml(webviewView.webview);
+
+    webviewView.webview.onDidReceiveMessage(async (message) => {
+      try {
+        await this.handleMessage(message);
+      } catch (error) {
+        const text = error instanceof Error ? error.message : String(error);
+        void vscode.window.showErrorMessage(text);
+        await this.postAuthState();
+      }
+    });
+
+    void this.bootstrap();
+  }
+
+  refresh(): void {
+    void this.store.reload().then(() => this.postLogData());
+  }
+
+  private async bootstrap(): Promise<void> {
+    const restored = await this.session.tryRestore();
+    await this.postAuthState();
+    this.postLogData();
+    if (restored) {
+      await this.pushProducts();
+    }
+  }
+
+  private async postAuthState(): Promise<void> {
+    if (!this.view) return;
+    await this.view.webview.postMessage({
+      type: "authState",
+      loggedIn: this.session.isLoggedIn(),
+      account: this.session.account,
+      baseUrl: this.session.baseUrl,
+    });
+  }
+
+  private postLogData(): void {
+    if (!this.view) return;
+    void this.view.webview.postMessage({
+      type: "setLogData",
+      store: this.store.data,
+      labels: {
+        category: CATEGORY_LABELS,
+        kind: KIND_LABELS,
+      },
+    });
+  }
+
+  private async pushProducts(): Promise<void> {
+    if (!this.view || !this.session.isLoggedIn()) return;
+    const products = await this.session.listProducts();
+    await this.view.webview.postMessage({ type: "setProducts", products });
+    if (!products.length) {
+      void vscode.window.showWarningMessage(
+        "已登录，但未解析到产品。请确认账号有产品权限；若网页能看到产品，把禅道版本发我继续兼容。",
+      );
+    } else {
+      void vscode.window.showInformationMessage(`已加载 ${products.length} 个产品`);
+    }
+  }
+
+  private async handleMessage(message: Record<string, unknown>): Promise<void> {
+    switch (message.type) {
+      case "ready":
+        await this.bootstrap();
+        break;
+      case "login":
+        await this.session.login({
+          baseUrl: String(message.baseUrl ?? ""),
+          account: String(message.account ?? ""),
+          password: String(message.password ?? ""),
+        });
+        await this.postAuthState();
+        await this.pushProducts();
+        void vscode.window.showInformationMessage("禅道登录成功（凭证仅保存在本机扩展密钥库）");
+        break;
+      case "logout":
+        await this.session.logout();
+        this.selectedProductId = "";
+        this.selectedProductName = "";
+        await this.postAuthState();
+        if (this.view) {
+          await this.view.webview.postMessage({ type: "setProducts", products: [] });
+          await this.view.webview.postMessage({
+            type: "setBugs",
+            bugs: [],
+            assignees: [],
+            priorities: [],
+            page: 1,
+            total: 0,
+          });
+        }
+        break;
+      case "loadProducts":
+        await this.pushProducts();
+        break;
+      case "loadBugs": {
+        this.selectedProductId = String(message.productId ?? "");
+        this.selectedProductName = String(message.productName ?? "");
+        const result = await this.session.listBugs({
+          productId: this.selectedProductId,
+          page: Number(message.page ?? 1),
+          status: String(message.status ?? "unclosed"),
+          assignee: String(message.assignee ?? "all"),
+          priority: String(message.priority ?? "all"),
+        });
+        if (this.view) {
+          await this.view.webview.postMessage({
+            type: "setBugs",
+            ...result,
+            productId: this.selectedProductId,
+            productName: this.selectedProductName,
+          });
+        }
+        if (!result.bugs.length) {
+          void vscode.window.showWarningMessage(
+            "当前筛选条件下没有 Bug。可切换状态/人员/优先级后再刷新。",
+          );
+        }
+        break;
+      }
+      case "getBugDetail": {
+        const bugId = String(message.bugId ?? "");
+        const productName =
+          String(message.productName ?? "") || this.selectedProductName;
+        try {
+          const summary = await this.session.getBugDetail(bugId, productName);
+          if (this.view) {
+            await this.view.webview.postMessage({
+              type: "bugDetail",
+              bugId,
+              summary,
+            });
+          }
+        } catch (error) {
+          if (this.view) {
+            await this.view.webview.postMessage({
+              type: "bugDetail",
+              bugId,
+              summary: null,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
+          throw error;
+        }
+        break;
+      }
+      case "openBugWindow": {
+        const bugId = String(message.bugId ?? "");
+        const productName =
+          String(message.productName ?? "") || this.selectedProductName;
+        const summary = await this.session.getBugDetail(bugId, productName);
+        await this.openBugDetailPanel(summary);
+        break;
+      }
+      case "copyBugPrompt": {
+        const bugId = String(message.bugId ?? "");
+        const productName =
+          String(message.productName ?? "") || this.selectedProductName;
+        const { prompt, summary } = await this.session.buildBugFixPrompt(
+          bugId,
+          productName,
+        );
+        await vscode.env.clipboard.writeText(prompt);
+        const pick = await vscode.window.showInformationMessage(
+          `已复制 Bug #${summary.id} 修复提示词（含步骤与媒体 URL）。请到 Agent 对话按 Ctrl+V 粘贴。`,
+          "知道了",
+        );
+        void pick;
+        break;
+      }
+      case "refreshLog":
+        await this.store.reload();
+        this.postLogData();
+        break;
+      case "openLogFile":
+        await this.store.openLogFile();
+        break;
+      case "toast":
+        void vscode.window.showInformationMessage(String(message.message ?? ""));
+        break;
+      case "addPending":
+        await this.store.addTimelineEntry({
+          product: String(message.product ?? ""),
+          bugId: String(message.bugId ?? ""),
+          bugTitle: String(message.bugTitle ?? ""),
+          by: (message.by as TimelineAuthor) || "user",
+          kind: "pending_confirm",
+          category: (message.category as IssueCategory) || "other",
+          title: String(message.title ?? ""),
+          detail: String(message.detail ?? ""),
+          status: "waiting",
+        });
+        void vscode.window.showInformationMessage("已登记待确认项");
+        break;
+      case "confirmEntry": {
+        const note = await vscode.window.showInputBox({
+          title: "确认处理思路",
+          prompt: "可选：写下你确认的改法 / 补充说明",
+          placeHolder: "例如：先补后端字段再改前端默认值",
+        });
+        if (note === undefined) return;
+        await this.store.confirmEntry(
+          String(message.bugRecordId),
+          String(message.entryId),
+          note,
+        );
+        void vscode.window.showInformationMessage("已记录用户确认");
+        break;
+      }
+      case "markFixed": {
+        const summary = await vscode.window.showInputBox({
+          title: "记录修复成功",
+          prompt: "简述已完成的改动（将写入时间线）",
+          placeHolder: "例如：补齐 createOrder 入参 userId，前端同步传参",
+        });
+        if (summary === undefined) return;
+        await this.store.markFixed(
+          String(message.bugRecordId),
+          message.entryId ? String(message.entryId) : undefined,
+          summary,
+          "user",
+        );
+        void vscode.window.showInformationMessage("已记录修复成功");
+        break;
+      }
+      case "cancelEntry":
+        await this.store.updateEntryStatus(
+          String(message.bugRecordId),
+          String(message.entryId),
+          "cancelled",
+        );
+        break;
+      default:
+        break;
+    }
+  }
+
+  private async openBugDetailPanel(summary: BugSummary): Promise<void> {
+    const key = String(summary.id);
+    const existing = this.detailPanels.get(key);
+    if (existing) {
+      existing.reveal(vscode.ViewColumn.Beside, true);
+      existing.webview.html = this.getBugDetailHtml(summary);
+      return;
+    }
+
+    const panel = vscode.window.createWebviewPanel(
+      "zentaoBug.detail",
+      `Bug #${summary.id}`,
+      { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
+      { enableScripts: true, retainContextWhenHidden: true },
+    );
+    this.detailPanels.set(key, panel);
+    panel.webview.html = this.getBugDetailHtml(summary);
+    panel.webview.onDidReceiveMessage(async (message) => {
+      if (message.type === "copyBugPrompt") {
+        const { prompt } = await this.session.buildBugFixPrompt(
+          String(summary.id),
+          summary.productName || this.selectedProductName,
+        );
+        await vscode.env.clipboard.writeText(prompt);
+        void vscode.window.showInformationMessage(
+          `已复制 Bug #${summary.id} 提示词，请到 Agent 对话 Ctrl+V。`,
+        );
+      }
+    });
+    panel.onDidDispose(() => {
+      this.detailPanels.delete(key);
+    });
+  }
+
+  private getBugDetailHtml(summary: BugSummary): string {
+    const product = summary.productName || summary.product || "-";
+    const images = summary.imageUrls
+      .map(
+        (url, i) =>
+          `<li><a href="${escapeAttr(url)}">图片 ${i + 1}</a><div class="url">${escapeHtml(url)}</div></li>`,
+      )
+      .join("");
+    const videos = summary.videoUrls
+      .map(
+        (url, i) =>
+          `<li><a href="${escapeAttr(url)}">视频 ${i + 1}</a><div class="url">${escapeHtml(url)}</div></li>`,
+      )
+      .join("");
+
+    return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <style>
+    body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); background: var(--vscode-editor-background); padding: 20px; line-height: 1.5; }
+    h1 { font-size: 20px; margin: 0 0 8px; }
+    .meta { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; color: var(--vscode-descriptionForeground); font-size: 12px; }
+    .badge { border: 1px solid color-mix(in srgb, var(--vscode-foreground) 20%, transparent); border-radius: 999px; padding: 2px 8px; }
+    .card { border: 1px solid color-mix(in srgb, var(--vscode-foreground) 18%, transparent); border-radius: 8px; padding: 14px; margin-bottom: 14px; }
+    .card h2 { font-size: 14px; margin: 0 0 8px; }
+    pre { white-space: pre-wrap; margin: 0; font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; }
+    .url { word-break: break-all; color: var(--vscode-descriptionForeground); font-size: 12px; margin-top: 2px; }
+    button { font: inherit; padding: 8px 12px; border: none; border-radius: 6px; cursor: pointer; background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+    ul { margin: 0; padding-left: 18px; }
+  </style>
+</head>
+<body>
+  <h1>Bug #${escapeHtml(String(summary.id))} ${escapeHtml(summary.title)}</h1>
+  <div class="meta">
+    <span class="badge">产品 ${escapeHtml(String(product))}</span>
+    <span class="badge">状态 ${escapeHtml(summary.status || "-")}</span>
+    <span class="badge">优先级 P${escapeHtml(String(summary.priority || "-"))}</span>
+    <span class="badge">指派 ${escapeHtml(summary.assignedTo || "未指派")}</span>
+    <span class="badge">创建 ${escapeHtml(summary.openedBy || "-")}</span>
+  </div>
+  <p><button id="copyBtn">复制修复提示词</button></p>
+  <div class="card"><h2>重现步骤 / 详情</h2><pre>${escapeHtml(summary.steps || "（无）")}</pre></div>
+  <div class="card"><h2>图片 URL</h2>${images ? `<ul>${images}</ul>` : "<div>（无）</div>"}</div>
+  <div class="card"><h2>视频 URL</h2>${videos ? `<ul>${videos}</ul>` : "<div>（无）</div>"}</div>
+  <script>
+    const vscode = acquireVsCodeApi();
+    document.getElementById('copyBtn').addEventListener('click', () => {
+      vscode.postMessage({ type: 'copyBugPrompt' });
+    });
+  </script>
+</body>
+</html>`;
+  }
+
+  private getHtml(webview: vscode.Webview): string {
+    const styleUri = webview.asWebviewUri(
+      vscode.Uri.joinPath(this.extensionUri, "media", "fix-tracker.css"),
+    );
+    const scriptUri = webview.asWebviewUri(
+      vscode.Uri.joinPath(this.extensionUri, "media", "fix-tracker.js"),
+    );
+    const nonce = getNonce();
+    const categoryOptions = (
+      Object.entries(CATEGORY_LABELS) as [IssueCategory, string][]
+    )
+      .map(([value, label]) => `<option value="${value}">${label}</option>`)
+      .join("");
+
+    return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="stylesheet" href="${styleUri}" />
+  <title>禅道 Bug</title>
+</head>
+<body>
+  <div class="tabs">
+    <button class="tab active" data-tab="bugs">Bug 列表</button>
+    <button class="tab" data-tab="log">修复跟进</button>
+  </div>
+
+  <section id="panel-bugs" class="panel active">
+    <div id="loginBox" class="card">
+      <h3>登录禅道</h3>
+      <p class="hint">账号密码仅存本机扩展密钥库，不会写入提示词，也不会交给 AI。</p>
+      <div class="form-grid">
+        <label>地址<input id="baseUrl" value="https://zentao.shlongyi.cn" /></label>
+        <label>账号<input id="account" autocomplete="username" /></label>
+        <label>密码<input id="password" type="password" autocomplete="current-password" /></label>
+      </div>
+      <div class="form-actions">
+        <button class="primary" id="btnLogin">登录</button>
+      </div>
+    </div>
+
+    <div id="sessionBox" class="card hidden">
+      <div class="session-row">
+        <div>
+          <div class="bug-title" id="sessionAccount">已登录</div>
+          <div class="bug-sub" id="sessionBase"></div>
+        </div>
+        <button class="ghost" id="btnLogout">退出</button>
+      </div>
+      <div class="form-grid filters">
+        <label>产品
+          <select id="productSelect"><option value="">选择产品</option></select>
+        </label>
+        <label>状态
+          <select id="statusSelect">
+            <option value="unclosed">未关闭</option>
+            <option value="all">全部</option>
+            <option value="active">激活</option>
+            <option value="resolved">已解决</option>
+            <option value="closed">已关闭</option>
+          </select>
+        </label>
+        <label>人员
+          <select id="assigneeSelect"><option value="all">全部人员</option></select>
+        </label>
+        <label>优先级
+          <select id="prioritySelect"><option value="all">全部优先级</option></select>
+        </label>
+      </div>
+      <div class="toolbar">
+        <button class="primary" id="btnLoadBugs">刷新列表</button>
+        <button id="btnLoadProducts">刷新产品</button>
+      </div>
+      <input class="search" id="bugSearch" placeholder="搜索 Bug 号 / 标题 / 指派人" />
+      <div class="hint" id="bugsMeta"></div>
+      <div id="bugList" class="bug-card-list"></div>
+      <div class="empty" id="bugsEmpty">登录并选择产品后加载 Bug。每个 Bug 一张卡片：可展开详情、开窗口查看，或复制提示词。</div>
+    </div>
+  </section>
+
+  <section id="panel-log" class="panel">
+    <div class="toolbar">
+      <button class="primary" id="btnAdd">登记待确认</button>
+      <button id="btnRefresh">刷新</button>
+      <button class="ghost" id="btnOpenFile">打开日志文件</button>
+    </div>
+
+    <div class="form-panel" id="formPanel">
+      <h3>登记待确认 / 待完善</h3>
+      <div class="form-grid">
+        <label>产品名<input id="fProduct" placeholder="例如：订单中心" /></label>
+        <label>Bug 号<input id="fBugId" placeholder="例如：1234" /></label>
+        <label>Bug 标题（可选）<input id="fBugTitle" placeholder="禅道标题" /></label>
+        <label>类型<select id="fCategory">${categoryOptions}</select></label>
+        <label>记录人<select id="fBy"><option value="user">用户</option><option value="ai">AI</option></select></label>
+        <label>短标题<input id="fTitle" placeholder="一句话说明问题" /></label>
+        <label>待完善原因<textarea id="fDetail" placeholder="需要用户确认的原因、影响面、建议方向…"></textarea></label>
+      </div>
+      <div class="form-actions">
+        <button class="ghost" id="btnCancelForm">取消</button>
+        <button class="primary" id="btnSubmitForm">写入时间线</button>
+      </div>
+    </div>
+
+    <input class="search" id="search" placeholder="搜索产品 / Bug 号 / 标题" />
+    <div class="empty" id="empty">暂无记录。AI 存疑时会写入 .cursor/zentao-fix-log.json。</div>
+    <div id="list"></div>
+  </section>
+
+  <script nonce="${nonce}" src="${scriptUri}"></script>
+</body>
+</html>`;
+  }
+}
+
+function getNonce(): string {
+  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+  let text = "";
+  for (let i = 0; i < 32; i++) {
+    text += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return text;
+}
+
+function escapeHtml(text: string): string {
+  return String(text ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function escapeAttr(text: string): string {
+  return escapeHtml(text).replace(/'/g, "&#39;");
+}

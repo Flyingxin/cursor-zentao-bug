@@ -1,0 +1,12 @@
+.vscode/**
+.cursor/skills/**
+src/**
+tsconfig*.json
+**/*.ts
+**/*.map
+node_modules/**
+.gitignore
+**/*.vsix
+.env
+.env.example
+agent-tools/**

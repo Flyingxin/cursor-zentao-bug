@@ -1,0 +1,359 @@
+:root {
+  color-scheme: light dark;
+  --gap: 10px;
+  --radius: 6px;
+  --line: color-mix(in srgb, var(--vscode-foreground) 18%, transparent);
+  --muted: var(--vscode-descriptionForeground);
+  --card: color-mix(in srgb, var(--vscode-editor-background) 86%, var(--vscode-foreground) 6%);
+  --ai: #3b82f6;
+  --user: #10b981;
+  --wait: #f59e0b;
+  --ok: #22c55e;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+  color: var(--vscode-foreground);
+  background: var(--vscode-sideBar-background);
+}
+
+body { padding: 10px; }
+
+.tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.tab {
+  padding: 6px 8px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--vscode-foreground);
+  cursor: pointer;
+}
+
+.tab.active {
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+  border-color: transparent;
+}
+
+.panel { display: none; }
+.panel.active { display: block; }
+.hidden { display: none !important; }
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+button, select, input, textarea {
+  font: inherit;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, var(--line));
+  border-radius: var(--radius);
+}
+
+button {
+  cursor: pointer;
+  padding: 5px 10px;
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+  border-color: transparent;
+}
+
+button.primary {
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+}
+
+button.ghost {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--vscode-foreground);
+}
+
+button:hover { filter: brightness(1.08); }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.search {
+  width: 100%;
+  padding: 6px 8px;
+  margin-bottom: 8px;
+}
+
+.hint {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 0 0 8px;
+}
+
+.empty {
+  padding: 14px 4px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  padding: 10px;
+  margin-bottom: 10px;
+}
+
+.card h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+
+.session-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: flex-start;
+  margin-bottom: 8px;
+}
+
+.form-grid {
+  display: grid;
+  gap: 8px;
+}
+
+.form-grid.filters {
+  margin-bottom: 8px;
+}
+
+.form-grid label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.form-grid input,
+.form-grid select,
+.form-grid textarea {
+  width: 100%;
+  padding: 6px 8px;
+}
+
+.form-grid textarea {
+  min-height: 72px;
+  resize: vertical;
+}
+
+.form-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.bug-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bug-item, .bug {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  margin-bottom: 0;
+  overflow: hidden;
+}
+
+.bug-item {
+  padding: 0;
+}
+
+.bug-item:hover {
+  border-color: color-mix(in srgb, var(--vscode-focusBorder) 70%, var(--line));
+}
+
+.bug-item.open {
+  border-color: color-mix(in srgb, var(--vscode-focusBorder) 80%, var(--line));
+}
+
+.bug-item-main {
+  padding: 10px;
+  cursor: pointer;
+}
+
+.bug-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 10px 10px;
+}
+
+.bug-item-detail {
+  display: none;
+  border-top: 1px solid var(--line);
+  padding: 10px;
+  background: color-mix(in srgb, var(--vscode-editor-background) 70%, transparent);
+}
+
+.bug-item.open .bug-item-detail {
+  display: block;
+}
+
+.bug-item-detail h4 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.bug-item-detail pre {
+  margin: 0 0 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.bug-item-detail .media-list {
+  margin: 0 0 10px;
+  padding-left: 16px;
+}
+
+.bug-item-detail .media-list li {
+  margin-bottom: 4px;
+  word-break: break-all;
+  font-size: 12px;
+}
+
+.bug-item-detail .loading,
+.bug-item-detail .error {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.bug-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  cursor: pointer;
+  border-bottom: 1px solid transparent;
+}
+
+.bug.open .bug-head { border-bottom-color: var(--line); }
+
+.bug-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.badge.wait {
+  color: var(--wait);
+  border-color: color-mix(in srgb, var(--wait) 45%, transparent);
+}
+
+.bug-title {
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.bug-sub {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.timeline {
+  display: none;
+  padding: 4px 10px 10px;
+}
+
+.bug.open .timeline { display: block; }
+
+.entry {
+  position: relative;
+  padding: 10px 0 10px 14px;
+  border-left: 2px solid var(--line);
+  margin-left: 4px;
+}
+
+.entry::before {
+  content: "";
+  position: absolute;
+  left: -5px;
+  top: 14px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--line);
+}
+
+.entry.ai::before { background: var(--ai); }
+.entry.user::before { background: var(--user); }
+.entry.fixed::before { background: var(--ok); }
+
+.entry-top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.entry-time {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.entry-title {
+  font-weight: 600;
+  margin: 2px 0 4px;
+}
+
+.entry-detail {
+  white-space: pre-wrap;
+  line-height: 1.45;
+  color: color-mix(in srgb, var(--vscode-foreground) 88%, transparent);
+}
+
+.entry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.form-panel {
+  display: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 10px;
+  margin-bottom: 10px;
+  background: var(--card);
+}
+
+.form-panel.show { display: block; }

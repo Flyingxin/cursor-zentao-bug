@@ -1,32 +1,85 @@
 {
   "name": "cursor-zentao-bug",
-  "version": "1.0.0",
-  "description": "禅道企业版 Bug MCP Server：供 Cursor Agent 查询 Bug 详情，禁止解决 Bug",
+  "displayName": "禅道 Bug 修复跟进",
+  "description": "Cursor/VS Code 扩展：侧边栏登录禅道、筛选 Bug、复制修复提示词，并用时间线记录存疑与确认",
+  "version": "1.2.0",
+  "publisher": "local-zentao-bug",
   "type": "module",
-  "main": "dist/index.js",
-  "bin": {
-    "zentao-bug-mcp": "dist/index.js"
+  "main": "./out/extension.js",
+  "engines": {
+    "vscode": "^1.85.0",
+    "node": ">=18"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onView:zentaoBug.fixTracker",
+    "onView:zentaoBug.prompts",
+    "onCommand:zentaoBug.addPending",
+    "onCommand:zentaoBug.refreshFixLog",
+    "onCommand:zentaoBug.openFixLog"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "zentaoBug",
+          "title": "禅道 Bug",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "zentaoBug": [
+        {
+          "type": "webview",
+          "id": "zentaoBug.fixTracker",
+          "name": "修复跟进"
+        },
+        {
+          "type": "webview",
+          "id": "zentaoBug.prompts",
+          "name": "能力提示词"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "zentaoBug.addPending",
+        "title": "禅道 Bug: 登记待确认项"
+      },
+      {
+        "command": "zentaoBug.refreshFixLog",
+        "title": "禅道 Bug: 刷新修复跟进"
+      },
+      {
+        "command": "zentaoBug.openFixLog",
+        "title": "禅道 Bug: 打开修复日志文件"
+      }
+    ]
   },
   "scripts": {
-    "build": "tsc",
-    "start": "node dist/index.js",
-    "dev": "tsx src/index.ts"
+    "build": "tsc -p tsconfig.json",
+    "build:extension": "tsc -p tsconfig.json",
+    "watch:extension": "tsc -p tsconfig.json -w",
+    "ext:pack": "vsce package --allow-missing-repository --skip-license -o cursor-zentao-bug.vsix",
+    "ext:install": "cursor --install-extension ./cursor-zentao-bug.vsix --force",
+    "ext:update": "npm run build && npm run ext:pack && npm run ext:install",
+    "vscode:prepublish": "npm run build"
   },
   "keywords": [
-    "mcp",
     "zentao",
     "bug",
-    "cursor"
+    "cursor",
+    "vscode"
   ],
   "author": "",
   "license": "MIT",
-  "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
-    "zod": "^4.6.7"
-  },
   "devDependencies": {
     "@types/node": "^26.6.11",
-    "tsx": "^4.23.15",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^4.1.1",
     "typescript": "^7.0.2"
   }
 }
