@@ -69,6 +69,7 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
       type: "authState",
       loggedIn: this.session.isLoggedIn(),
       account: this.session.account,
+      selfName: this.session.selfName,
       baseUrl: this.session.baseUrl,
     });
   }

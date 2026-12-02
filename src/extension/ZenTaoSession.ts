@@ -41,6 +41,11 @@ export class ZenTaoSession {
     return this.client.getAccount();
   }
 
+  /** 当前登录用户显示名（真实姓名优先）。 */
+  get selfName(): string {
+    return this.client.getSelfLabel();
+  }
+
   isLoggedIn(): boolean {
     return this.ready && this.client.isLoggedIn();
   }

@@ -381,6 +381,7 @@ export class ZenTaoClient {
   private baseUrl: string;
   private account: string;
   private password: string;
+  private realname = "";
   private sessionId: string | null = null;
   private loggedIn = false;
 
@@ -406,12 +407,22 @@ export class ZenTaoClient {
     return this.account;
   }
 
+  /** 优先真实姓名，没有则退回账号。用于人员筛选项默认选中「自己」。 */
+  getSelfLabel(): string {
+    return (this.realname || this.account || "").trim();
+  }
+
+  getRealname(): string {
+    return this.realname;
+  }
+
   setBaseUrl(baseUrl: string): void {
     const next = baseUrl.replace(/\/+$/, "");
     if (next !== this.baseUrl) {
       this.baseUrl = next;
       this.sessionId = null;
       this.loggedIn = false;
+      this.realname = "";
     }
   }
 
@@ -420,6 +431,7 @@ export class ZenTaoClient {
     this.password = password;
     this.sessionId = null;
     this.loggedIn = false;
+    this.realname = "";
   }
 
   clearCredentials(): void {
@@ -427,6 +439,7 @@ export class ZenTaoClient {
     this.password = "";
     this.sessionId = null;
     this.loggedIn = false;
+    this.realname = "";
   }
 
   async loginWithCredentials(account: string, password: string): Promise<void> {
@@ -557,6 +570,68 @@ export class ZenTaoClient {
     }
 
     this.loggedIn = true;
+    this.applyUserIdentity(dataObj);
+    if (!this.realname) {
+      await this.fetchSelfProfile();
+    }
+  }
+
+  private applyUserIdentity(source: Record<string, unknown> | null): void {
+    if (!source) return;
+    const user =
+      asRecord(source.user) ||
+      asRecord(source.profile) ||
+      asRecord(asRecord(source.data)?.user) ||
+      source;
+    const realname = String(
+      user.realname ?? user.name ?? user.account ?? "",
+    ).trim();
+    const account = String(user.account ?? "").trim();
+    if (account) this.account = account;
+    if (realname && realname !== account) {
+      this.realname = realname;
+    } else if (realname) {
+      this.realname = realname;
+    }
+  }
+
+  private async fetchSelfProfile(): Promise<void> {
+    // 不走 requestJson，避免登录过程中再次进入 login 递归
+    const candidates = [
+      `/my-profile.json`,
+      `/user-profile.json`,
+      `/user-view-${encodeURIComponent(this.account)}.json`,
+      `/my-index.json`,
+    ];
+    for (const path of candidates) {
+      try {
+        const { status, text } = await this.fetchRaw(path);
+        if (status >= 400) continue;
+        let envelope: ZenTaoEnvelope;
+        try {
+          envelope = JSON.parse(text);
+        } catch {
+          continue;
+        }
+        if (envelope.status === "failed") continue;
+        const data = parseMaybeJson(envelope.data ?? envelope);
+        const record = asRecord(data);
+        const user =
+          asRecord(record?.user) ||
+          asRecord(record?.profile) ||
+          asRecord(asRecord(record?.data)?.user) ||
+          record;
+        const realname = String(user?.realname ?? user?.name ?? "").trim();
+        if (realname) {
+          this.realname = realname;
+          const account = String(user?.account ?? "").trim();
+          if (account) this.account = account;
+          return;
+        }
+      } catch {
+        // try next
+      }
+    }
   }
 
   private async requestJson(path: string): Promise<unknown> {

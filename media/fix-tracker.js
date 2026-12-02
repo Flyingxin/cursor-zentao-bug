@@ -1,7 +1,6 @@
 //@ts-check
 (function () {
   const vscode = acquireVsCodeApi();
-  const PREFERRED_ASSIGNEE = "陈阳鑫";
   const state = Object.assign(
     {
       openBugId: null,
@@ -10,7 +9,7 @@
       tab: "bugs",
       productId: "all",
       productName: "全部产品",
-      assignee: PREFERRED_ASSIGNEE,
+      assignee: "all",
       assigneeManual: false,
       priority: "all",
       status: "unclosed",
@@ -24,8 +23,12 @@
   if (!state.status) state.status = "unclosed";
   if (!state.priority) state.priority = "all";
   if (state.assignee == null || state.assignee === "") {
-    state.assignee = PREFERRED_ASSIGNEE;
+    state.assignee = "all";
   }
+
+  /** 当前登录用户：真实姓名 / 账号，用于默认选中「自己」 */
+  let selfName = "";
+  let selfAccount = "";
 
   let logStore = { version: 1, bugs: [] };
   let labels = { category: {}, kind: {} };
@@ -126,6 +129,14 @@
         .join("");
   }
 
+  function findSelfInAssignees(list) {
+    const candidates = [selfName, selfAccount].filter(Boolean);
+    for (const name of candidates) {
+      if (list.includes(name)) return name;
+    }
+    return "";
+  }
+
   function resolveAssigneeDefault(list) {
     if (state.assigneeManual) {
       if (state.assignee === "all" || list.includes(state.assignee)) {
@@ -133,7 +144,7 @@
       }
       return "all";
     }
-    return list.includes(PREFERRED_ASSIGNEE) ? PREFERRED_ASSIGNEE : "all";
+    return findSelfInAssignees(list) || "all";
   }
 
   function renderAssignees() {
@@ -405,7 +416,7 @@
       productId === "all"
         ? "全部产品"
         : state.productName || els.productSelect.selectedOptions[0]?.textContent || "";
-    // 人员列表尚未返回时先不过滤，回来后再按默认「陈阳鑫」本地筛选
+    // 人员列表尚未返回时先不过滤，回来后再按登录用户本人本地筛选
     const assignee =
       state.assigneeManual || assignees.length > 0
         ? resolveAssigneeDefault(assignees)
@@ -502,11 +513,24 @@
       els.loginBox.classList.toggle("hidden", loggedIn);
       els.sessionBox.classList.toggle("hidden", !loggedIn);
       if (loggedIn) {
-        els.sessionAccount.textContent = `已登录：${msg.account || ""}`;
+        selfAccount = String(msg.account || "").trim();
+        selfName = String(msg.selfName || msg.account || "").trim();
+        const showName =
+          selfName && selfName !== selfAccount
+            ? `${selfName}（${selfAccount}）`
+            : selfName || selfAccount;
+        els.sessionAccount.textContent = `已登录：${showName}`;
         els.sessionBase.textContent = msg.baseUrl || "";
         if (msg.baseUrl) els.baseUrl.value = msg.baseUrl;
         if (msg.account) els.account.value = msg.account;
         els.password.value = "";
+        // 重新登录后恢复「默认选自己」
+        if (!state.assigneeManual) {
+          state.assignee = selfName || selfAccount || "all";
+        }
+      } else {
+        selfName = "";
+        selfAccount = "";
       }
     }
     if (msg.type === "setProducts") {
@@ -524,7 +548,7 @@
       if (msg.productName) state.productName = msg.productName;
       renderAssignees();
       renderPriorities();
-      // 首次拉全量后，若默认选中「陈阳鑫」，在本地再筛一层
+      // 首次拉全量后，若默认选中「自己」，在本地再筛一层
       if (!state.assigneeManual && state.assignee !== "all") {
         bugs = bugs.filter((b) => b.assignedTo === state.assignee);
       }
