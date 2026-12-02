@@ -2,7 +2,7 @@
   "name": "cursor-zentao-bug",
   "displayName": "禅道 Bug 修复跟进",
   "description": "Cursor/VS Code 扩展：侧边栏登录禅道、筛选 Bug、复制修复提示词，并用时间线记录存疑与确认",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "publisher": "local-zentao-bug",
   "icon": "media/logo.jpg",
   "type": "module",
@@ -16,7 +16,6 @@
   ],
   "activationEvents": [
     "onView:zentaoBug.fixTracker",
-    "onView:zentaoBug.prompts",
     "onCommand:zentaoBug.addPending",
     "onCommand:zentaoBug.refreshFixLog",
     "onCommand:zentaoBug.openFixLog"
@@ -36,12 +35,7 @@
         {
           "type": "webview",
           "id": "zentaoBug.fixTracker",
-          "name": "修复跟进"
-        },
-        {
-          "type": "webview",
-          "id": "zentaoBug.prompts",
-          "name": "能力提示词"
+          "name": " "
         }
       ]
     },

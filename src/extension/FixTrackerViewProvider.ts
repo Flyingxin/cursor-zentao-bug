@@ -32,6 +32,9 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
     _token: vscode.CancellationToken,
   ): void {
     this.view = webviewView;
+    // 侧边栏只保留内容区，不显示「修复跟进」等可折叠抽屉标题
+    webviewView.title = "";
+    webviewView.description = undefined;
     webviewView.webview.options = {
       enableScripts: true,
       localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, "media")],

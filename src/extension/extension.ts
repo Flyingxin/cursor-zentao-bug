@@ -1,7 +1,6 @@
 import * as vscode from "vscode";
 import { FixLogStore } from "./fixLogStore.js";
 import { FixTrackerViewProvider } from "./FixTrackerViewProvider.js";
-import { PromptsViewProvider } from "./PromptsViewProvider.js";
 import { ZenTaoSession } from "./ZenTaoSession.js";
 import type { IssueCategory } from "./types.js";
 import { CATEGORY_LABELS } from "./types.js";
@@ -16,7 +15,6 @@ export function activate(context: vscode.ExtensionContext): void {
     store,
     session,
   );
-  const prompts = new PromptsViewProvider(context.extensionUri);
 
   context.subscriptions.push(
     store,
@@ -24,7 +22,6 @@ export function activate(context: vscode.ExtensionContext): void {
       FixTrackerViewProvider.viewType,
       fixTracker,
     ),
-    vscode.window.registerWebviewViewProvider(PromptsViewProvider.viewType, prompts),
     vscode.commands.registerCommand("zentaoBug.refreshFixLog", () =>
       fixTracker.refresh(),
     ),
