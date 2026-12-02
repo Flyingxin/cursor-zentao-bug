@@ -277,6 +277,23 @@
     );
   }
 
+  const BUG_STATUS_LABELS = {
+    active: "激活",
+    resolved: "已解决",
+    closed: "已关闭",
+    verifying: "验收中",
+    postponed: "延期",
+    blocked: "阻塞",
+    unclosed: "未关闭",
+  };
+
+  function formatBugStatus(status) {
+    const raw = String(status ?? "").trim();
+    if (!raw) return "-";
+    const key = raw.toLowerCase();
+    return BUG_STATUS_LABELS[key] || BUG_STATUS_LABELS[raw] || raw;
+  }
+
   function renderBugs() {
     const filtered = getFilteredBugs();
     const filter = parseBugSearch(els.bugSearch?.value || "");
@@ -306,6 +323,8 @@
       const pri = priNum ? `P${priNum}` : "P-";
       const priClass =
         priNum === "1" ? "pri-1" : priNum === "2" ? "pri-2" : priNum === "3" ? "pri-3" : "pri-other";
+      const productLabel = bugListProductName(bug);
+      const statusLabel = formatBugStatus(bug.status);
 
       const main = document.createElement("div");
       main.className = "bug-item-main";
@@ -313,7 +332,9 @@
         <div class="bug-meta">
           <span class="badge">#${escapeHtml(bug.id)}</span>
           <span class="badge badge-pri ${priClass}">${escapeHtml(pri)}</span>
-          <span class="badge">${escapeHtml(bug.status || "-")}</span>
+          <span class="badge">${escapeHtml(statusLabel)}</span>
+          <span class="badge">${escapeHtml(bug.assignedTo || "未指派")}</span>
+          ${productLabel ? `<span class="badge">${escapeHtml(productLabel)}</span>` : ""}
         </div>
         <div class="bug-title">${escapeHtml(bug.title || "（无标题）")}</div>
       `;
@@ -572,17 +593,43 @@
     return el;
   }
 
-  /** 与 Bug 列表展示一致：卡片上的产品名可能来自 bug.productName 或当前筛选 */
+  /** 是否像禅道产品数字 ID（避免卡片上显示「25」而非「先见AI」） */
+  function looksLikeProductId(value) {
+    return /^\d+$/.test(String(value ?? "").trim());
+  }
+
+  /** 按产品 ID 从已加载产品列表 / 下拉选项解析名称 */
+  function lookupProductNameById(productId) {
+    const id = String(productId ?? "").trim();
+    if (!id || id === "all") return "";
+    const fromList = products.find((p) => String(p.id) === id);
+    const listName = String(fromList?.name || "").trim();
+    if (listName && !looksLikeProductId(listName)) return listName;
+    if (els.productSelect) {
+      for (const opt of els.productSelect.options) {
+        if (String(opt.value) !== id) continue;
+        const label = String(opt.textContent || "").trim();
+        if (label && !looksLikeProductId(label)) return label;
+      }
+    }
+    return listName || "";
+  }
+
+  /** 与 Bug 列表展示一致：优先真实产品名，数字 ID 再查表 */
   function bugListProductName(bug) {
     const fromBug = String(bug?.productName || "").trim();
-    if (fromBug && fromBug !== "全部产品") return fromBug;
+    if (fromBug && fromBug !== "全部产品" && !looksLikeProductId(fromBug)) {
+      return fromBug;
+    }
+    const id =
+      String(bug?.productId || "").trim() ||
+      (looksLikeProductId(fromBug) ? fromBug : "") ||
+      (state.productId && state.productId !== "all" ? state.productId : "");
+    const lookedUp = lookupProductNameById(id);
+    if (lookedUp) return lookedUp;
+
     const fromState = String(state.productName || "").trim();
-    if (
-      state.productId &&
-      state.productId !== "all" &&
-      fromState &&
-      fromState !== "全部产品"
-    ) {
+    if (fromState && fromState !== "全部产品" && !looksLikeProductId(fromState)) {
       return fromState;
     }
     return "";
@@ -757,10 +804,21 @@
 
   function requestBugs() {
     const productId = state.productId || "all";
-    const productName =
-      productId === "all"
-        ? "全部产品"
-        : state.productName || els.productSelect.selectedOptions[0]?.textContent || "";
+    let productName = "全部产品";
+    if (productId !== "all") {
+      const lookedUp = lookupProductNameById(productId);
+      const fromState = String(state.productName || "").trim();
+      const fromOption = String(
+        els.productSelect.selectedOptions[0]?.textContent || "",
+      ).trim();
+      productName =
+        lookedUp ||
+        (!looksLikeProductId(fromState) ? fromState : "") ||
+        (!looksLikeProductId(fromOption) ? fromOption : "") ||
+        productId;
+      state.productName = productName;
+      vscode.setState(state);
+    }
     // 人员列表尚未返回时先不过滤，回来后再按登录用户本人本地筛选
     const assignee =
       state.assigneeManual || assignees.length > 0
@@ -842,8 +900,16 @@
   els.productSelect.addEventListener("change", () => {
     const option = els.productSelect.selectedOptions[0];
     state.productId = els.productSelect.value || "all";
-    state.productName =
-      state.productId === "all" ? "全部产品" : option ? option.textContent || "" : "";
+    if (state.productId === "all") {
+      state.productName = "全部产品";
+    } else {
+      const lookedUp = lookupProductNameById(state.productId);
+      const fromOption = String(option?.textContent || "").trim();
+      state.productName =
+        lookedUp ||
+        (!looksLikeProductId(fromOption) ? fromOption : "") ||
+        state.productId;
+    }
     vscode.setState(state);
     requestBugs();
   });
@@ -1031,14 +1097,30 @@
       renderProducts();
     }
     if (msg.type === "setBugs") {
-      bugs = msg.bugs || [];
+      bugs = (msg.bugs || []).map((b) => {
+        const productId = String(b.productId || "").trim();
+        const rawName = String(b.productName || "").trim();
+        const resolved =
+          (rawName && !looksLikeProductId(rawName) ? rawName : "") ||
+          lookupProductNameById(productId) ||
+          rawName;
+        return resolved && resolved !== b.productName
+          ? { ...b, productName: resolved }
+          : b;
+      });
       assignees = msg.assignees || [];
       priorities = msg.priorities || [];
       bugsMeta = { page: msg.page || 1, total: msg.total || bugs.length };
       bugDetails = {};
       bugDetailStatus = {};
       if (msg.productId) state.productId = msg.productId;
-      if (msg.productName) state.productName = msg.productName;
+      if (msg.productName) {
+        const incoming = String(msg.productName).trim();
+        state.productName =
+          (!looksLikeProductId(incoming) ? incoming : "") ||
+          lookupProductNameById(msg.productId) ||
+          incoming;
+      }
       renderAssignees();
       renderPriorities();
       // 首次拉全量后，若默认选中「自己」，在本地再筛一层

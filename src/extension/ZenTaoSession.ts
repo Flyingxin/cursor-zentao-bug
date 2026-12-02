@@ -227,14 +227,29 @@ export class ZenTaoSession {
     const status = input.status || "unclosed";
     const allProducts = !input.productId || input.productId === "all";
 
-    const productTargets = allProducts
-      ? await this.listProducts()
-      : [
-          {
-            id: input.productId,
-            name: input.productName || input.productId,
-          },
-        ];
+    let productTargets: ProductItem[];
+    if (allProducts) {
+      productTargets = await this.listProducts();
+    } else {
+      // 名称缺失或误传成数字 ID 时，用产品列表缓存解析成真实名称（如「先见AI」）
+      if (!this.productNameById.has(String(input.productId))) {
+        try {
+          await this.listProducts();
+        } catch {
+          // 拉产品失败时仍用入参，避免整页不可用
+        }
+      }
+      const resolvedName = this.resolveProductName(
+        input.productName,
+        input.productId,
+      );
+      productTargets = [
+        {
+          id: String(input.productId),
+          name: resolvedName,
+        },
+      ];
+    }
 
     const mergedUsers: Record<string, string> = {};
     const mergedBugs: BugListItem[] = [];
