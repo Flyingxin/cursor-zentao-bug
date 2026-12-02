@@ -315,18 +315,26 @@ export function summarizeBug(
 /** 生成可粘贴到 Cursor Agent 的修复提示词（不含账号密码）。 */
 export function buildFixPrompt(
   summary: BugSummary,
-  options: { productName?: string; baseUrl?: string } = {},
+  options: {
+    productName?: string;
+    baseUrl?: string;
+    role?: string;
+    roleLabel?: string;
+  } = {},
 ): string {
   const productName =
     options.productName?.trim() ||
     summary.productName?.trim() ||
     String(summary.product || "");
+  const roleLabel = options.roleLabel?.trim() || options.role?.trim() || "未指定";
+  const role = options.role?.trim() || "";
 
   const lines: string[] = [
-    "请按禅道 Bug 工作流修复下面这个 Bug。",
-    "- 不要在禅道点击「解决 / 关闭 / 激活」。",
-    "- 凡存疑（换思路、跨端缺失、字段问题、复现不清、信息不足等）必须先写入工作区 `.cursor/zentao-fix-log.json`（pending_confirm）并等待我确认，再改代码；不要只在聊天里提疑问。",
-    "- 改完后向我汇报原因、改动与验证方式。",
+    "请按禅道 Bug 工作流处理下面这个 Bug（先分析再改，不要一上来就改代码）。",
+    `- 当前开发角色：${roleLabel}${role ? `（${role}）` : ""}。`,
+    "- 严格遵循提示词中的【分析顺序】与【存疑规范】；凡存疑必须先写入工作区 `.cursor/zentao-fix-log.json`（pending_confirm），并立刻跳过改代码，等待我确认；不要只在聊天里提疑问，也不要先改一半。",
+    "- 若需前端+后端（或再加数据库）联动才能修好 → 存疑 `cross_layer`，写清各端要改什么，然后跳过。",
+    "- 改完后向我汇报：分层结论、原因、改动与验证方式。",
     "",
     `产品：${productName || "（未知）"}`,
     `Bug：#${summary.id} ${summary.title}`,
@@ -336,13 +344,38 @@ export function buildFixPrompt(
     `指派给：${summary.assignedTo || "-"}`,
     `由谁创建：${summary.openedBy || "-"}`,
     `项目/执行：${summary.project || "-"} / ${summary.execution || "-"}`,
+    `开发角色：${roleLabel}`,
   ];
 
   if (options.baseUrl) {
     lines.push(`禅道地址：${options.baseUrl.replace(/\/+$/, "")}/bug-view-${summary.id}.html`);
   }
 
-  lines.push("", "【重现步骤 / 详情】", summary.steps || "（无文字步骤）");
+  lines.push(
+    "",
+    "【分析顺序（必须按序执行）】",
+    "1. 需求合理性：该 Bug/诉求是否合理、是否与现有产品行为冲突、是否缺验收标准。不合理或歧义 → 存疑 `requirement_doubt`，写日志并跳过改代码。",
+    "2. 三层定位：分别从【前端】【后端】【数据库】分析可能根因，并给出建议优先修改层（可多选但要排序）。",
+    "3. 联动判断：若必须前端+后端（或再加数据库）一起改才能闭环 → 存疑 `cross_layer`，在日志 detail 写清各端改动点与依赖顺序，然后跳过（即使角色是全栈，也先记入等确认，除非用户已明确授权本次一并改）。",
+    "4. 角色匹配：若优先修改层与当前开发角色不匹配 → 存疑 `role_mismatch`，说明建议由谁改、本角色边界，写日志并跳过。",
+    "5. 仅在「无任何存疑」或「用户已确认」时，才动手改代码。",
+    "",
+    "【存疑规范（命中任一条：必须记入日志 + 跳过改代码）】",
+    "- `requirement_doubt`：需求不合理 / 互相矛盾 / 缺验收标准 / 与现网行为冲突",
+    "- `cross_layer`：需前端+后端（和/或数据库）联动修改才能修好",
+    "- `role_mismatch`：根因主要在其它端，超出当前角色",
+    "- `approach_change`：多种改法需选择，或要换方案",
+    "- `backend_api_missing` / `backend_logic`：后端接口缺失或逻辑不足",
+    "- `frontend_field_missing` / `frontend_field_wrong`：前端缺字段或字段错误",
+    "- `database_change`：需要改表结构、索引、历史数据或初始化数据",
+    "- `repro_unclear`：无法按步骤复现 / 环境不一致",
+    "- `info_insufficient`：缺截图、缺接口契约、缺库表信息等",
+    "- `other`：其它任何不确定、需用户拍板的情况",
+    "- 铁律：凡存疑 → 写入 pending_confirm → 跳过本次修改 → 等用户确认；禁止边存疑边改代码。",
+    "",
+    "【重现步骤 / 详情】",
+    summary.steps || "（无文字步骤）",
+  );
 
   if (summary.imageUrls.length) {
     lines.push("", "【图片 URL】");
@@ -485,8 +518,8 @@ export class ZenTaoClient {
       typeof headerAny.getSetCookie === "function"
         ? headerAny.getSetCookie()
         : [response.headers.get("set-cookie")].filter(
-            (v): v is string => typeof v === "string" && v.length > 0,
-          );
+          (v): v is string => typeof v === "string" && v.length > 0,
+        );
 
     return {
       status: response.status,
@@ -830,8 +863,8 @@ export class ZenTaoClient {
     throw lastError instanceof Error
       ? lastError
       : new Error(
-          "获取产品列表失败：接口有响应但未能解析出产品。请确认账号有产品权限，或把禅道版本/接口返回发我排查。",
-        );
+        "获取产品列表失败：接口有响应但未能解析出产品。请确认账号有产品权限，或把禅道版本/接口返回发我排查。",
+      );
   }
 }
 

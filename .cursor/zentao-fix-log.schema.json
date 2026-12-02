@@ -31,11 +31,17 @@
                 },
                 "category": {
                   "enum": [
+                    "requirement_doubt",
+                    "role_mismatch",
+                    "cross_layer",
                     "approach_change",
                     "backend_api_missing",
                     "backend_logic",
                     "frontend_field_missing",
                     "frontend_field_wrong",
+                    "database_change",
+                    "repro_unclear",
+                    "info_insufficient",
                     "other"
                   ]
                 },

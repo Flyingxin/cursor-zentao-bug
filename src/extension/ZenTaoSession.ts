@@ -5,11 +5,18 @@ import {
   summarizeBug,
   type BugSummary,
 } from "./zentao-client.js";
+import {
+  DEV_ROLE_LABELS,
+  isDevRole,
+  type DevRole,
+} from "./roles.js";
 
 const SECRET_ACCOUNT = "zentao.account";
 const SECRET_PASSWORD = "zentao.password";
 const STATE_BASE_URL = "zentao.baseUrl";
+const STATE_DEV_ROLE = "zentao.devRole";
 const DEFAULT_BASE_URL = "https://zentao.shlongyi.cn";
+const DEFAULT_DEV_ROLE: DevRole = "frontend";
 
 export type ProductItem = { id: string; name: string; status?: string };
 export type BugListItem = {
@@ -44,6 +51,21 @@ export class ZenTaoSession {
   /** 当前登录用户显示名（真实姓名优先）。 */
   get selfName(): string {
     return this.client.getSelfLabel();
+  }
+
+  get devRole(): DevRole {
+    const saved = this.context.globalState.get<string>(STATE_DEV_ROLE);
+    return isDevRole(saved) ? saved : DEFAULT_DEV_ROLE;
+  }
+
+  get devRoleLabel(): string {
+    return DEV_ROLE_LABELS[this.devRole];
+  }
+
+  async setDevRole(role: string): Promise<DevRole> {
+    const next = isDevRole(role) ? role : DEFAULT_DEV_ROLE;
+    await this.context.globalState.update(STATE_DEV_ROLE, next);
+    return next;
   }
 
   isLoggedIn(): boolean {
@@ -226,11 +248,17 @@ export class ZenTaoSession {
   async buildBugFixPrompt(
     bugId: string,
     productName: string,
+    role?: string,
   ): Promise<{ prompt: string; summary: BugSummary }> {
+    if (role) {
+      await this.setDevRole(role);
+    }
     const summary = await this.getBugDetail(bugId, productName);
     const prompt = buildFixPrompt(summary, {
       productName: summary.productName || productName,
       baseUrl: this.client.getBaseUrl(),
+      role: this.devRole,
+      roleLabel: this.devRoleLabel,
     });
     return { prompt, summary };
   }

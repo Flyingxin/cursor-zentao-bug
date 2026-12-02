@@ -71,6 +71,8 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
       account: this.session.account,
       selfName: this.session.selfName,
       baseUrl: this.session.baseUrl,
+      role: this.session.devRole,
+      roleLabel: this.session.devRoleLabel,
     });
   }
 
@@ -195,6 +197,17 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
         await this.openBugDetailPanel(summary);
         break;
       }
+      case "setDevRole": {
+        const role = await this.session.setDevRole(String(message.role ?? ""));
+        if (this.view) {
+          await this.view.webview.postMessage({
+            type: "roleState",
+            role,
+            roleLabel: this.session.devRoleLabel,
+          });
+        }
+        break;
+      }
       case "copyBugPrompt": {
         const bugId = String(message.bugId ?? "");
         const productName =
@@ -202,10 +215,11 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
         const { prompt, summary } = await this.session.buildBugFixPrompt(
           bugId,
           productName,
+          String(message.role ?? ""),
         );
         await vscode.env.clipboard.writeText(prompt);
         const pick = await vscode.window.showInformationMessage(
-          `已复制 Bug #${summary.id} 修复提示词（含步骤与媒体 URL）。请到 Agent 对话按 Ctrl+V 粘贴。`,
+          `已复制 Bug #${summary.id} 提示词（角色：${this.session.devRoleLabel}）。请到 Agent 对话 Ctrl+V。`,
           "知道了",
         );
         void pick;
@@ -300,6 +314,7 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
         const { prompt } = await this.session.buildBugFixPrompt(
           String(summary.id),
           summary.productName || this.selectedProductName,
+          this.session.devRole,
         );
         await vscode.env.clipboard.writeText(prompt);
         void vscode.window.showInformationMessage(
@@ -443,6 +458,13 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
         </label>
         <label>优先级
           <select id="prioritySelect"><option value="all">全部优先级</option></select>
+        </label>
+        <label>开发角色
+          <select id="roleSelect">
+            <option value="frontend">前端</option>
+            <option value="backend">后端</option>
+            <option value="fullstack">全栈</option>
+          </select>
         </label>
       </div>
       <input class="search" id="bugSearch" placeholder="搜索 Bug 号 / 标题 / 指派人" />

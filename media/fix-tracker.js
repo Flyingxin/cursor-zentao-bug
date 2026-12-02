@@ -13,6 +13,7 @@
       assigneeManual: false,
       priority: "all",
       status: "unclosed",
+      role: "frontend",
     },
     vscode.getState() || {},
   );
@@ -25,6 +26,7 @@
   if (state.assignee == null || state.assignee === "") {
     state.assignee = "all";
   }
+  if (!state.role) state.role = "frontend";
 
   /** 当前登录用户：真实姓名 / 账号，用于默认选中「自己」 */
   let selfName = "";
@@ -61,6 +63,7 @@
     statusSelect: $("statusSelect"),
     assigneeSelect: $("assigneeSelect"),
     prioritySelect: $("prioritySelect"),
+    roleSelect: $("roleSelect"),
     btnLoadBugs: $("btnLoadBugs"),
     btnLoadProducts: $("btnLoadProducts"),
     bugSearch: $("bugSearch"),
@@ -270,6 +273,7 @@
         post("copyBugPrompt", {
           bugId: bug.id,
           productName: promptProductName,
+          role: els.roleSelect?.value || state.role || "frontend",
         });
       });
 
@@ -475,6 +479,15 @@
     requestBugs();
   });
 
+  if (els.roleSelect) {
+    els.roleSelect.value = state.role || "frontend";
+    els.roleSelect.addEventListener("change", () => {
+      state.role = els.roleSelect.value || "frontend";
+      vscode.setState(state);
+      post("setDevRole", { role: state.role });
+    });
+  }
+
   els.bugSearch.addEventListener("input", renderBugs);
 
   els.btnAdd.addEventListener("click", () => setFormVisible(true));
@@ -528,10 +541,20 @@
         if (!state.assigneeManual) {
           state.assignee = selfName || selfAccount || "all";
         }
+        if (msg.role && els.roleSelect) {
+          state.role = msg.role;
+          els.roleSelect.value = msg.role;
+          vscode.setState(state);
+        }
       } else {
         selfName = "";
         selfAccount = "";
       }
+    }
+    if (msg.type === "roleState" && els.roleSelect) {
+      state.role = msg.role || state.role || "frontend";
+      els.roleSelect.value = state.role;
+      vscode.setState(state);
     }
     if (msg.type === "setProducts") {
       products = msg.products || [];
