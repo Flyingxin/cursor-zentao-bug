@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "zentao-bug": {
+      "command": "node",
+      "args": ["C:/userData/me/cursor-zentao-bug/dist/index.js"],
+      "env": {
+        "ZENTAO_URL": "https://zentao.shlongyi.cn"
+      }
+    }
+  }
+}
