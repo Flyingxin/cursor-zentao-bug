@@ -19,6 +19,8 @@ export type BugListItem = {
   assignedTo: string;
   severity: string;
   priority: string;
+  productId?: string;
+  productName?: string;
 };
 
 export class ZenTaoSession {
@@ -102,6 +104,7 @@ export class ZenTaoSession {
 
   async listBugs(input: {
     productId: string;
+    productName?: string;
     page?: number;
     limit?: number;
     status?: string;
@@ -119,26 +122,58 @@ export class ZenTaoSession {
     const page = input.page ?? 1;
     const limit = input.limit ?? 100;
     const status = input.status || "unclosed";
-    const result = await this.client.listProductBugs(Number(input.productId), {
-      page,
-      limit,
-      status,
-    });
+    const allProducts = !input.productId || input.productId === "all";
 
-    let bugs = result.bugs.map((bug) => {
-      const summary = summarizeBug(bug, this.client.getBaseUrl(), result.users);
-      return {
-        id: String(summary.id),
-        title: summary.title,
-        status: summary.status,
-        assignedTo: summary.assignedTo || "未指派",
-        severity: String(summary.severity ?? ""),
-        priority: String(summary.priority ?? ""),
-      };
-    });
+    const productTargets = allProducts
+      ? await this.listProducts()
+      : [
+          {
+            id: input.productId,
+            name: input.productName || input.productId,
+          },
+        ];
 
+    const mergedUsers: Record<string, string> = {};
+    const mergedBugs: BugListItem[] = [];
+    let total = 0;
+
+    const results = await Promise.allSettled(
+      productTargets.map(async (product) => {
+        const result = await this.client.listProductBugs(Number(product.id), {
+          page,
+          limit: allProducts ? Math.min(limit, 50) : limit,
+          status,
+        });
+        return { product, result };
+      }),
+    );
+
+    for (const item of results) {
+      if (item.status !== "fulfilled") continue;
+      const { product, result } = item.value;
+      Object.assign(mergedUsers, result.users || {});
+      total += Number(result.total || result.bugs.length);
+      for (const bug of result.bugs) {
+        const summary = summarizeBug(bug, this.client.getBaseUrl(), {
+          ...mergedUsers,
+          ...result.users,
+        });
+        mergedBugs.push({
+          id: String(summary.id),
+          title: summary.title,
+          status: summary.status,
+          assignedTo: summary.assignedTo || "未指派",
+          severity: String(summary.severity ?? ""),
+          priority: String(summary.priority ?? ""),
+          productId: String(product.id),
+          productName: product.name,
+        });
+      }
+    }
+
+    let bugs = mergedBugs;
     const assigneesFromBugs = bugs.map((b) => b.assignedTo).filter(Boolean);
-    const assigneesFromUsers = Object.values(result.users || {}).filter(Boolean);
+    const assigneesFromUsers = Object.values(mergedUsers).filter(Boolean);
     const assignees = [
       ...new Set([...assigneesFromUsers, ...assigneesFromBugs]),
     ].sort((a, b) => {
@@ -163,9 +198,9 @@ export class ZenTaoSession {
     }
 
     return {
-      page: result.page,
-      total: result.total,
-      limit: result.limit,
+      page,
+      total: allProducts ? bugs.length : total,
+      limit,
       bugs,
       assignees,
       priorities,

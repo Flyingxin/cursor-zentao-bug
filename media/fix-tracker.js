@@ -1,16 +1,31 @@
 //@ts-check
 (function () {
   const vscode = acquireVsCodeApi();
-  const state = vscode.getState() || {
-    openBugId: null,
-    showForm: false,
-    tab: "bugs",
-    productId: "",
-    productName: "",
-    assignee: "all",
-    priority: "all",
-    status: "unclosed",
-  };
+  const PREFERRED_ASSIGNEE = "陈阳鑫";
+  const state = Object.assign(
+    {
+      openBugId: null,
+      openBugCardId: null,
+      showForm: false,
+      tab: "bugs",
+      productId: "all",
+      productName: "全部产品",
+      assignee: PREFERRED_ASSIGNEE,
+      assigneeManual: false,
+      priority: "all",
+      status: "unclosed",
+    },
+    vscode.getState() || {},
+  );
+  if (!state.productId) {
+    state.productId = "all";
+    state.productName = "全部产品";
+  }
+  if (!state.status) state.status = "unclosed";
+  if (!state.priority) state.priority = "all";
+  if (state.assignee == null || state.assignee === "") {
+    state.assignee = PREFERRED_ASSIGNEE;
+  }
 
   let logStore = { version: 1, bugs: [] };
   let labels = { category: {}, kind: {} };
@@ -100,19 +115,31 @@
   }
 
   function renderProducts() {
-    const current = state.productId || "";
+    const current = state.productId || "all";
     els.productSelect.innerHTML =
-      `<option value="">选择产品</option>` +
+      `<option value="all">全部产品</option>` +
       products
         .map(
           (p) =>
-            `<option value="${escapeHtml(p.id)}" ${p.id === current ? "selected" : ""}>${escapeHtml(p.name)}</option>`,
+            `<option value="${escapeHtml(p.id)}" ${String(p.id) === String(current) ? "selected" : ""}>${escapeHtml(p.name)}</option>`,
         )
         .join("");
   }
 
+  function resolveAssigneeDefault(list) {
+    if (state.assigneeManual) {
+      if (state.assignee === "all" || list.includes(state.assignee)) {
+        return state.assignee;
+      }
+      return "all";
+    }
+    return list.includes(PREFERRED_ASSIGNEE) ? PREFERRED_ASSIGNEE : "all";
+  }
+
   function renderAssignees() {
-    const current = state.assignee || "all";
+    const current = resolveAssigneeDefault(assignees);
+    state.assignee = current;
+    vscode.setState(state);
     els.assigneeSelect.innerHTML =
       `<option value="all">全部人员</option>` +
       assignees
@@ -146,7 +173,7 @@
       return `<div class="loading">正在加载详情…</div>`;
     }
     if (status === "error") {
-      return `<div class="error">详情加载失败，可点「开窗口查看」重试。</div>`;
+      return `<div class="error">详情加载失败，请收起后再点开卡片重试。</div>`;
     }
     if (!detail) {
       return `<div class="loading">展开后加载详情…</div>`;
@@ -203,6 +230,7 @@
       const item = document.createElement("article");
       item.className = `bug-item${open ? " open" : ""}`;
       const pri = bug.priority ? `P${bug.priority}` : "P-";
+      const productLabel = bug.productName || state.productName || "";
 
       const main = document.createElement("div");
       main.className = "bug-item-main";
@@ -212,6 +240,7 @@
           <span class="badge">${escapeHtml(pri)}</span>
           <span class="badge">${escapeHtml(bug.status || "-")}</span>
           <span class="badge">${escapeHtml(bug.assignedTo || "未指派")}</span>
+          ${productLabel ? `<span class="badge">${escapeHtml(productLabel)}</span>` : ""}
         </div>
         <div class="bug-title">${escapeHtml(bug.title || "（无标题）")}</div>
         <div class="bug-sub">${open ? "点击收起详情" : "点击展开详情"}</div>
@@ -220,36 +249,20 @@
 
       const actions = document.createElement("div");
       actions.className = "bug-item-actions";
-
-      const btnExpand = document.createElement("button");
-      btnExpand.textContent = open ? "收起" : "展开详情";
-      btnExpand.addEventListener("click", (e) => {
-        e.stopPropagation();
-        toggleBugCard(bug.id);
-      });
-
-      const btnWindow = document.createElement("button");
-      btnWindow.textContent = "开窗口查看";
-      btnWindow.addEventListener("click", (e) => {
-        e.stopPropagation();
-        post("openBugWindow", {
-          bugId: bug.id,
-          productName: state.productName,
-        });
-      });
+      const promptProductName = bug.productName || state.productName || "";
 
       const btnCopy = document.createElement("button");
-      btnCopy.className = "primary";
+      btnCopy.className = "primary btn-sm";
       btnCopy.textContent = "复制提示词";
       btnCopy.addEventListener("click", (e) => {
         e.stopPropagation();
         post("copyBugPrompt", {
           bugId: bug.id,
-          productName: state.productName,
+          productName: promptProductName,
         });
       });
 
-      actions.append(btnExpand, btnWindow, btnCopy);
+      actions.append(btnCopy);
 
       const detail = document.createElement("div");
       detail.className = "bug-item-detail";
@@ -387,15 +400,21 @@
   }
 
   function requestBugs() {
-    if (!state.productId) {
-      post("toast", { message: "请先选择产品" });
-      return;
-    }
+    const productId = state.productId || "all";
+    const productName =
+      productId === "all"
+        ? "全部产品"
+        : state.productName || els.productSelect.selectedOptions[0]?.textContent || "";
+    // 人员列表尚未返回时先不过滤，回来后再按默认「陈阳鑫」本地筛选
+    const assignee =
+      state.assigneeManual || assignees.length > 0
+        ? resolveAssigneeDefault(assignees)
+        : "all";
     post("loadBugs", {
-      productId: state.productId,
-      productName: state.productName,
+      productId,
+      productName,
       status: els.statusSelect.value || "unclosed",
-      assignee: els.assigneeSelect.value || "all",
+      assignee,
       priority: els.prioritySelect.value || "all",
       page: 1,
     });
@@ -419,28 +438,30 @@
 
   els.productSelect.addEventListener("change", () => {
     const option = els.productSelect.selectedOptions[0];
-    state.productId = els.productSelect.value;
-    state.productName = option ? option.textContent || "" : "";
+    state.productId = els.productSelect.value || "all";
+    state.productName =
+      state.productId === "all" ? "全部产品" : option ? option.textContent || "" : "";
     vscode.setState(state);
-    if (state.productId) requestBugs();
+    requestBugs();
   });
 
   els.statusSelect.addEventListener("change", () => {
-    state.status = els.statusSelect.value;
+    state.status = els.statusSelect.value || "unclosed";
     vscode.setState(state);
-    if (state.productId) requestBugs();
+    requestBugs();
   });
 
   els.assigneeSelect.addEventListener("change", () => {
-    state.assignee = els.assigneeSelect.value;
+    state.assignee = els.assigneeSelect.value || "all";
+    state.assigneeManual = true;
     vscode.setState(state);
-    if (state.productId) requestBugs();
+    requestBugs();
   });
 
   els.prioritySelect.addEventListener("change", () => {
-    state.priority = els.prioritySelect.value;
+    state.priority = els.prioritySelect.value || "all";
     vscode.setState(state);
-    if (state.productId) requestBugs();
+    requestBugs();
   });
 
   els.bugSearch.addEventListener("input", renderBugs);
@@ -501,10 +522,17 @@
       bugDetailStatus = {};
       if (msg.productId) state.productId = msg.productId;
       if (msg.productName) state.productName = msg.productName;
-      vscode.setState(state);
       renderAssignees();
       renderPriorities();
+      // 首次拉全量后，若默认选中「陈阳鑫」，在本地再筛一层
+      if (!state.assigneeManual && state.assignee !== "all") {
+        bugs = bugs.filter((b) => b.assignedTo === state.assignee);
+      }
+      vscode.setState(state);
       renderBugs();
+    }
+    if (msg.type === "autoLoadBugs") {
+      requestBugs();
     }
     if (msg.type === "bugDetail") {
       const id = String(msg.bugId || "");
@@ -523,6 +551,8 @@
   });
 
   els.statusSelect.value = state.status || "unclosed";
+  state.priority = state.priority || "all";
+  renderPriorities();
   setTab(state.tab || "bugs");
   post("ready");
 })();

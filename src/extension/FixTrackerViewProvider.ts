@@ -96,6 +96,8 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
     } else {
       void vscode.window.showInformationMessage(`已加载 ${products.length} 个产品`);
     }
+    // 登录/刷新产品后按默认筛选自动拉 Bug
+    await this.view.webview.postMessage({ type: "autoLoadBugs" });
   }
 
   private async handleMessage(message: Record<string, unknown>): Promise<void> {
@@ -410,15 +412,21 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
 
     <div id="sessionBox" class="card hidden">
       <div class="session-row">
-        <div>
-          <div class="bug-title" id="sessionAccount">已登录</div>
-          <div class="bug-sub" id="sessionBase"></div>
+        <div class="session-left">
+          <button class="ghost btn-sm" id="btnLogout">退出</button>
+          <div class="session-user">
+            <div class="bug-title" id="sessionAccount">已登录</div>
+            <div class="bug-sub" id="sessionBase"></div>
+          </div>
         </div>
-        <button class="ghost" id="btnLogout">退出</button>
+        <div class="session-right">
+          <button class="primary btn-sm" id="btnLoadBugs">刷新列表</button>
+          <button class="btn-sm" id="btnLoadProducts">刷新产品</button>
+        </div>
       </div>
       <div class="form-grid filters">
         <label>产品
-          <select id="productSelect"><option value="">选择产品</option></select>
+          <select id="productSelect"><option value="all">全部产品</option></select>
         </label>
         <label>状态
           <select id="statusSelect">
@@ -436,14 +444,10 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
           <select id="prioritySelect"><option value="all">全部优先级</option></select>
         </label>
       </div>
-      <div class="toolbar">
-        <button class="primary" id="btnLoadBugs">刷新列表</button>
-        <button id="btnLoadProducts">刷新产品</button>
-      </div>
       <input class="search" id="bugSearch" placeholder="搜索 Bug 号 / 标题 / 指派人" />
       <div class="hint" id="bugsMeta"></div>
       <div id="bugList" class="bug-card-list"></div>
-      <div class="empty" id="bugsEmpty">登录并选择产品后加载 Bug。每个 Bug 一张卡片：可展开详情、开窗口查看，或复制提示词。</div>
+      <div class="empty" id="bugsEmpty">登录后默认加载全部产品未关闭 Bug。每个 Bug 一张卡片：可展开详情、开窗口查看，或复制提示词。</div>
     </div>
   </section>
 
