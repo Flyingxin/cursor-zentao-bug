@@ -106,6 +106,35 @@
     vscode.postMessage({ type, ...payload });
   }
 
+  const TOAST_MS = 3000;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let toastTimer = null;
+
+  /** 侧边栏 toast，默认 3 秒自动关闭 */
+  function showToast(message, kind = "info") {
+    const host = $("toastHost");
+    if (!host) return;
+    const text = String(message ?? "").trim();
+    if (!text) return;
+    const level =
+      kind === "warn" || kind === "error" || kind === "info" ? kind : "info";
+    host.innerHTML = "";
+    const el = document.createElement("div");
+    el.className = `toast ${level}`;
+    el.textContent = text;
+    host.appendChild(el);
+    requestAnimationFrame(() => el.classList.add("show"));
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      el.classList.add("hide");
+      el.classList.remove("show");
+      setTimeout(() => {
+        if (el.parentNode === host) host.removeChild(el);
+      }, 200);
+      toastTimer = null;
+    }, TOAST_MS);
+  }
+
   /** 持久化 UI 状态；tab 固定存 bugs，打开扩展始终进 Bug 列表 */
   function saveState() {
     vscode.setState({ ...state, tab: "bugs" });
@@ -900,7 +929,8 @@
   });
 
   els.btnLogout.addEventListener("click", () => post("logout"));
-  els.btnLoadBugs.addEventListener("click", requestBugs);
+  // 「刷新」：强制重拉产品 + Bug 列表（进入侧边栏默认用缓存，不打接口）
+  els.btnLoadBugs.addEventListener("click", () => post("refreshZenTao"));
 
   if (typeof state.filtersOpen !== "boolean") state.filtersOpen = true;
   syncFiltersOpenUi();
@@ -999,7 +1029,7 @@
   els.btnCopyAllPrompts?.addEventListener("click", () => {
     const filtered = getFilteredBugs();
     if (!filtered.length) {
-      post("toast", { message: "当前没有可复制的 Bug，请先加载列表或调整筛选" });
+      showToast("当前没有可复制的 Bug，请先加载列表或调整筛选", "warn");
       return;
     }
     post("copyAllBugPrompts", {
@@ -1037,7 +1067,7 @@
     const title = els.fTitle.value.trim();
     const detail = els.fDetail.value.trim();
     if (!product || !bugId || !title || !detail) {
-      post("toast", { message: "请选择产品、Bug 号，并填写短标题与原因" });
+      showToast("请选择产品、Bug 号，并填写短标题与原因", "warn");
       return;
     }
     post("addPending", {
@@ -1158,6 +1188,9 @@
       logStore = msg.store || { version: 1, bugs: [] };
       labels = msg.labels || labels;
       renderLog();
+    }
+    if (msg.type === "showToast") {
+      showToast(msg.message, msg.kind || "info");
     }
   });
 

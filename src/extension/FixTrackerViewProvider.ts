@@ -10,6 +10,17 @@ import {
   type TimelineAuthor,
 } from "./types.js";
 
+type BugsListCache = {
+  productId: string;
+  productName: string;
+  page: number;
+  total: number;
+  limit?: number;
+  bugs: unknown[];
+  assignees: string[];
+  priorities: string[];
+};
+
 export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
   static readonly viewType = "zentaoBug.fixTracker";
 
@@ -17,6 +28,8 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
   private selectedProductId = "";
   private selectedProductName = "";
   private detailPanels = new Map<string, vscode.WebviewPanel>();
+  /** Bug 列表内存缓存：侧边栏再次打开时直接回填，不重复打接口。 */
+  private bugsListCache: BugsListCache | null = null;
 
   constructor(
     private readonly extensionUri: vscode.Uri,
@@ -46,7 +59,7 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
         await this.handleMessage(message);
       } catch (error) {
         const text = error instanceof Error ? error.message : String(error);
-        void vscode.window.showErrorMessage(text);
+        this.notify(text, "error");
         await this.postAuthState();
       }
     });
@@ -59,6 +72,22 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
     void this.store.ensureLoaded().then(() => this.postLogData());
   }
 
+  /** 侧边栏内 toast，约 3 秒自动关闭；无 webview 时回退到系统通知。 */
+  private notify(
+    message: string,
+    kind: "info" | "warn" | "error" = "info",
+  ): void {
+    const text = String(message ?? "").trim();
+    if (!text) return;
+    if (this.view) {
+      void this.view.webview.postMessage({ type: "showToast", message: text, kind });
+      return;
+    }
+    if (kind === "error") void vscode.window.showErrorMessage(text);
+    else if (kind === "warn") void vscode.window.showWarningMessage(text);
+    else void vscode.window.showInformationMessage(text);
+  }
+
   private async bootstrap(): Promise<void> {
     // 先保证全局日志已读入，再推给 webview（不要等禅道登录）
     await this.store.ensureLoaded();
@@ -69,8 +98,47 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
     // 登录恢复后日志可能未变，再推一次以免 ready 竞态丢包
     this.postLogData();
     if (restored) {
-      await this.pushProducts();
+      // 有缓存则只回填；无缓存才首次拉取（点「刷新」才会强制重拉）
+      await this.hydrateZenTaoFromCacheOrFetch();
     }
+  }
+
+  /** 用内存缓存回填产品/Bug；缓存为空时再请求接口。 */
+  private async hydrateZenTaoFromCacheOrFetch(): Promise<void> {
+    if (!this.view || !this.session.isLoggedIn()) return;
+
+    const products = await this.session.listProducts(); // 命中 session 缓存则不打接口
+    await this.view.webview.postMessage({ type: "setProducts", products });
+
+    if (this.bugsListCache) {
+      await this.view.webview.postMessage({
+        type: "setBugs",
+        ...this.bugsListCache,
+      });
+      return;
+    }
+
+    // 首次进入：拉一次 Bug 列表
+    await this.view.webview.postMessage({ type: "autoLoadBugs" });
+  }
+
+  /** 强制刷新产品 + 触发列表重载（登录首次 / 用户点「刷新」）。 */
+  private async refreshZenTao(options?: { announce?: boolean }): Promise<void> {
+    if (!this.view || !this.session.isLoggedIn()) return;
+    const products = await this.session.listProducts({ force: true });
+    await this.view.webview.postMessage({ type: "setProducts", products });
+    if (!products.length) {
+      this.notify(
+        "已登录，但未解析到产品。请确认账号有产品权限；若网页能看到产品，把禅道版本发我继续兼容。",
+        "warn",
+      );
+      return;
+    }
+    if (options?.announce !== false) {
+      this.notify(`已刷新：${products.length} 个产品，正在更新 Bug 列表…`);
+    }
+    this.bugsListCache = null;
+    await this.view.webview.postMessage({ type: "autoLoadBugs" });
   }
 
   private async postAuthState(): Promise<void> {
@@ -112,8 +180,9 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
   private async ensureRoleReadyForPrompt(role: string): Promise<boolean> {
     await this.session.setDevRole(role);
     if (role === "fullstack" && !this.session.hasFullstackPaths()) {
-      void vscode.window.showWarningMessage(
+      this.notify(
         "全栈角色需先填写前端与后端项目路径，才能复制提示词并一并修改。",
+        "warn",
       );
       if (this.view) {
         await this.view.webview.postMessage({
@@ -142,21 +211,6 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
     });
   }
 
-  private async pushProducts(): Promise<void> {
-    if (!this.view || !this.session.isLoggedIn()) return;
-    const products = await this.session.listProducts();
-    await this.view.webview.postMessage({ type: "setProducts", products });
-    if (!products.length) {
-      void vscode.window.showWarningMessage(
-        "已登录，但未解析到产品。请确认账号有产品权限；若网页能看到产品，把禅道版本发我继续兼容。",
-      );
-    } else {
-      void vscode.window.showInformationMessage(`已加载 ${products.length} 个产品`);
-    }
-    // 登录/刷新产品后按默认筛选自动拉 Bug
-    await this.view.webview.postMessage({ type: "autoLoadBugs" });
-  }
-
   private async handleMessage(message: Record<string, unknown>): Promise<void> {
     switch (message.type) {
       case "ready":
@@ -168,14 +222,16 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
           account: String(message.account ?? ""),
           password: String(message.password ?? ""),
         });
+        this.bugsListCache = null;
         await this.postAuthState();
-        await this.pushProducts();
-        void vscode.window.showInformationMessage("禅道登录成功（凭证仅保存在本机扩展密钥库）");
+        await this.refreshZenTao({ announce: false });
+        this.notify("禅道登录成功（凭证仅保存在本机扩展密钥库）");
         break;
       case "logout":
         await this.session.logout();
         this.selectedProductId = "";
         this.selectedProductName = "";
+        this.bugsListCache = null;
         await this.postAuthState();
         if (this.view) {
           await this.view.webview.postMessage({ type: "setProducts", products: [] });
@@ -189,27 +245,35 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
           });
         }
         break;
+      case "refreshZenTao":
+        await this.refreshZenTao();
+        break;
       case "loadBugs": {
         this.selectedProductId = String(message.productId ?? "");
         this.selectedProductName = String(message.productName ?? "");
         const result = await this.session.listBugs({
           productId: this.selectedProductId,
+          productName: this.selectedProductName,
           page: Number(message.page ?? 1),
           status: String(message.status ?? "unclosed"),
           assignee: String(message.assignee ?? "all"),
           priority: String(message.priority ?? "all"),
         });
+        this.bugsListCache = {
+          ...result,
+          productId: this.selectedProductId,
+          productName: this.selectedProductName,
+        };
         if (this.view) {
           await this.view.webview.postMessage({
             type: "setBugs",
-            ...result,
-            productId: this.selectedProductId,
-            productName: this.selectedProductName,
+            ...this.bugsListCache,
           });
         }
         if (!result.bugs.length) {
-          void vscode.window.showWarningMessage(
-            "当前筛选条件下没有 Bug。可切换状态/人员/优先级后再刷新。",
+          this.notify(
+            "当前筛选条件下没有 Bug。可切换状态/人员/优先级后再点「刷新」。",
+            "warn",
           );
         }
         break;
@@ -297,7 +361,7 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
           role,
         );
         await vscode.env.clipboard.writeText(prompt);
-        void vscode.window.showInformationMessage(
+        this.notify(
           `已复制 Bug #${summary.id} 提示词（角色：${this.session.devRoleLabel}）。请到 Agent 对话 Ctrl+V。`,
         );
         break;
@@ -322,7 +386,7 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
           })
           .filter((item) => item.bugId);
         if (!items.length) {
-          void vscode.window.showWarningMessage("当前筛选结果为空，没有可复制的提示词。");
+          this.notify("当前筛选结果为空，没有可复制的提示词。", "warn");
           break;
         }
         let prompt = "";
@@ -343,8 +407,9 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
           },
         );
         if (!okCount || !prompt.trim()) {
-          void vscode.window.showErrorMessage(
+          this.notify(
             `全部提示词生成失败：${failed.slice(0, 3).join("；") || "无有效 Bug"}`,
+            "error",
           );
           break;
         }
@@ -352,7 +417,7 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
         const failHint = failed.length
           ? `；失败 ${failed.length} 个：${failed.slice(0, 3).join("；")}`
           : "";
-        void vscode.window.showInformationMessage(
+        this.notify(
           `已复制 ${okCount} 个 Bug 提示词（公共规范已去重，角色：${this.session.devRoleLabel}）${failHint}。请到 Agent Ctrl+V。`,
         );
         break;
@@ -365,7 +430,7 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
         const bug = this.store.data.bugs.find((b) => b.id === bugRecordId);
         const entry = bug?.timeline.find((e) => e.id === entryId);
         if (!bug || !entry) {
-          void vscode.window.showErrorMessage("未找到对应存疑记录");
+          this.notify("未找到对应存疑记录", "error");
           break;
         }
         if (
@@ -373,8 +438,9 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
           entry.category === "cross_layer" &&
           !this.session.hasFullstackPaths()
         ) {
-          void vscode.window.showWarningMessage(
+          this.notify(
             "该存疑为多端联动：全栈请先补齐前后端项目路径，再复制提示词继续修改。",
+            "warn",
           );
           if (this.view) {
             await this.view.webview.postMessage({
@@ -399,7 +465,7 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
           extensionRoot: this.extensionUri.fsPath,
         });
         await vscode.env.clipboard.writeText(prompt);
-        void vscode.window.showInformationMessage(
+        this.notify(
           `已复制存疑提示词：Bug #${bug.bugId} / ${CATEGORY_LABELS[entry.category] || entry.category}。请到 Agent Ctrl+V。`,
         );
         break;
@@ -412,7 +478,12 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
         await this.store.openLogFile();
         break;
       case "toast":
-        void vscode.window.showInformationMessage(String(message.message ?? ""));
+        this.notify(
+          String(message.message ?? ""),
+          message.kind === "error" || message.kind === "warn"
+            ? message.kind
+            : "info",
+        );
         break;
       case "addPending":
         await this.store.addTimelineEntry({
@@ -426,7 +497,7 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
           detail: String(message.detail ?? ""),
           status: "waiting",
         });
-        void vscode.window.showInformationMessage("已登记待确认项");
+        this.notify("已登记待确认项");
         break;
       case "confirmEntry": {
         const note = await vscode.window.showInputBox({
@@ -440,7 +511,7 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
           String(message.entryId),
           note,
         );
-        void vscode.window.showInformationMessage("已记录用户确认");
+        this.notify("已记录用户确认");
         break;
       }
       case "markFixed": {
@@ -456,7 +527,7 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
           summary,
           "user",
         );
-        void vscode.window.showInformationMessage("已记录修复成功");
+        this.notify("已记录修复成功");
         break;
       }
       case "cancelEntry":
@@ -496,9 +567,7 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
           this.session.devRole,
         );
         await vscode.env.clipboard.writeText(prompt);
-        void vscode.window.showInformationMessage(
-          `已复制 Bug #${summary.id} 提示词，请到 Agent 对话 Ctrl+V。`,
-        );
+        this.notify(`已复制 Bug #${summary.id} 提示词，请到 Agent 对话 Ctrl+V。`);
       }
     });
     panel.onDidDispose(() => {
@@ -617,7 +686,7 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
           </div>
         </div>
         <div class="session-right">
-          <button class="primary btn-sm" id="btnLoadBugs">刷新列表</button>
+          <button class="primary btn-sm" id="btnLoadBugs" title="刷新产品与 Bug 列表">刷新</button>
         </div>
       </div>
       <div class="filters-bar">
@@ -708,6 +777,7 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
     <div id="list"></div>
   </section>
 
+  <div id="toastHost" class="toast-host" aria-live="polite"></div>
   <script nonce="${nonce}" src="${scriptUri}"></script>
 </body>
 </html>`;

@@ -42,6 +42,8 @@ export class ZenTaoSession {
   private ready = false;
   /** 产品 ID → 名称，避免提示词里产品只显示数字。 */
   private readonly productNameById = new Map<string, string>();
+  /** 产品列表内存缓存；进入侧边栏复用，点「刷新」时强制更新。 */
+  private productsCache: ProductItem[] | null = null;
 
   constructor(private readonly context: vscode.ExtensionContext) {
     const baseUrl =
@@ -147,6 +149,9 @@ export class ZenTaoSession {
   }
 
   async tryRestore(): Promise<boolean> {
+    // 本窗口内已登录则不再打登录接口
+    if (this.isLoggedIn()) return true;
+
     const account = await this.context.secrets.get(SECRET_ACCOUNT);
     const password = await this.context.secrets.get(SECRET_PASSWORD);
     const baseUrl =
@@ -183,6 +188,8 @@ export class ZenTaoSession {
   async logout(): Promise<void> {
     this.client.clearCredentials();
     this.ready = false;
+    this.productsCache = null;
+    this.productNameById.clear();
     await this.context.secrets.delete(SECRET_ACCOUNT);
     await this.context.secrets.delete(SECRET_PASSWORD);
   }
@@ -193,10 +200,13 @@ export class ZenTaoSession {
     }
   }
 
-  async listProducts(): Promise<ProductItem[]> {
+  async listProducts(options?: { force?: boolean }): Promise<ProductItem[]> {
     this.ensureReady();
+    if (!options?.force && this.productsCache) {
+      return this.productsCache;
+    }
     const result = await this.client.listProducts(1, 100);
-    return (result.products ?? []).map((p) => {
+    const products = (result.products ?? []).map((p) => {
       const item = {
         id: String(p.id),
         name: p.name,
@@ -205,6 +215,8 @@ export class ZenTaoSession {
       this.rememberProduct(item.id, item.name);
       return item;
     });
+    this.productsCache = products;
+    return products;
   }
 
   async listBugs(input: {
