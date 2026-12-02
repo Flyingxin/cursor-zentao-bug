@@ -566,9 +566,186 @@
     return el;
   }
 
+  /** 与 Bug 列表展示一致：卡片上的产品名可能来自 bug.productName 或当前筛选 */
+  function bugListProductName(bug) {
+    const fromBug = String(bug?.productName || "").trim();
+    if (fromBug && fromBug !== "全部产品") return fromBug;
+    const fromState = String(state.productName || "").trim();
+    if (
+      state.productId &&
+      state.productId !== "all" &&
+      fromState &&
+      fromState !== "全部产品"
+    ) {
+      return fromState;
+    }
+    return "";
+  }
+
+  function collectPendingProductNames() {
+    /** @type {Set<string>} */
+    const names = new Set();
+
+    // 与 Bug 列表同一套产品下拉
+    if (els.productSelect) {
+      for (const opt of els.productSelect.options) {
+        if (!opt.value || opt.value === "all") continue;
+        const label = String(opt.textContent || "").trim();
+        if (label) names.add(label);
+      }
+    }
+    for (const p of products) {
+      const name = String(p.name || "").trim();
+      if (name) names.add(name);
+    }
+    for (const b of bugs) {
+      const name = bugListProductName(b);
+      if (name) names.add(name);
+    }
+    for (const b of logStore.bugs || []) {
+      const name = String(b.product || "").trim();
+      if (name) names.add(name);
+    }
+    // 当前已加载 Bug 但产品名仍空时，保底给一个可选名
+    if (names.size === 0 && bugs.length > 0) {
+      names.add("当前筛选列表");
+    }
+    return [...names].sort((a, b) => a.localeCompare(b, "zh-CN"));
+  }
+
+  function collectPendingBugs(productName) {
+    const product = String(productName || "").trim();
+    /** @type {Map<string, { id: string, title: string }>} */
+    const map = new Map();
+    if (!product) return [];
+
+    const takeBug = (id, title) => {
+      const key = String(id);
+      if (!key || map.has(key)) return;
+      map.set(key, { id: key, title: String(title || "") });
+    };
+
+    for (const b of bugs) {
+      const name = bugListProductName(b);
+      const match =
+        name === product ||
+        product === "当前筛选列表" ||
+        // 当前筛的就是该产品时，列表里的 Bug 全部可选（与 Bug 列表同源）
+        (state.productName === product &&
+          state.productId !== "all" &&
+          bugs.length > 0);
+      if (!match) continue;
+      takeBug(b.id, b.title);
+    }
+
+    // 若按产品名没匹配到，但 Bug 列表已有数据且选的是当前筛选产品 → 直接用当前列表
+    if (
+      map.size === 0 &&
+      bugs.length > 0 &&
+      (product === state.productName ||
+        product === "当前筛选列表" ||
+        (state.productId !== "all" && product === state.productName))
+    ) {
+      for (const b of bugs) takeBug(b.id, b.title);
+    }
+
+    for (const b of logStore.bugs || []) {
+      if (String(b.product || "").trim() !== product) continue;
+      takeBug(b.bugId, b.bugTitle);
+    }
+
+    return [...map.values()].sort((a, b) => Number(a.id) - Number(b.id));
+  }
+
+  function fillPendingProductSelect(preferredName) {
+    const names = collectPendingProductNames();
+    let preferred =
+      preferredName ||
+      (state.productName && state.productName !== "全部产品"
+        ? state.productName
+        : "") ||
+      els.fProduct.value ||
+      "";
+    if (preferred && !names.includes(preferred)) preferred = "";
+    if (!preferred && names.length === 1) preferred = names[0];
+    if (!preferred && names.includes("当前筛选列表")) {
+      preferred = "当前筛选列表";
+    }
+
+    els.fProduct.innerHTML =
+      `<option value="">请选择产品</option>` +
+      names
+        .map(
+          (name) =>
+            `<option value="${escapeHtml(name)}" ${name === preferred ? "selected" : ""}>${escapeHtml(name)}</option>`,
+        )
+        .join("");
+    if (preferred && names.includes(preferred)) {
+      els.fProduct.value = preferred;
+    }
+  }
+
+  function fillPendingBugSelect(keepBugId) {
+    const product = els.fProduct.value.trim();
+    const list = collectPendingBugs(product);
+    const preferred = keepBugId || els.fBugId.value || "";
+    if (!product) {
+      els.fBugId.innerHTML = `<option value="">请先选择产品</option>`;
+      els.fBugId.disabled = true;
+      return;
+    }
+    els.fBugId.disabled = false;
+    if (!list.length) {
+      els.fBugId.innerHTML = `<option value="">暂无可选 Bug（当前列表 ${bugs.length} 条，请确认已加载）</option>`;
+      return;
+    }
+    els.fBugId.innerHTML =
+      `<option value="">请选择 Bug</option>` +
+      list
+        .map((b) => {
+          const label = b.title ? `#${b.id} ${b.title}` : `#${b.id}`;
+          return `<option value="${escapeHtml(b.id)}" data-title="${escapeHtml(b.title)}" ${b.id === preferred ? "selected" : ""}>${escapeHtml(label)}</option>`;
+        })
+        .join("");
+    if (preferred && list.some((b) => b.id === preferred)) {
+      els.fBugId.value = preferred;
+      syncPendingBugTitle();
+    } else {
+      els.fBugTitle.value = "";
+    }
+  }
+
+  function syncPendingBugTitle() {
+    const option = els.fBugId.selectedOptions[0];
+    const title = option?.dataset?.title || "";
+    if (title) els.fBugTitle.value = title;
+  }
+
+  function updatePendingFormHint() {
+    const hint = $("pendingFormHint");
+    if (!hint) return;
+    const productCount = collectPendingProductNames().length;
+    const bugCount = els.fProduct.value
+      ? collectPendingBugs(els.fProduct.value).length
+      : 0;
+    hint.textContent = productCount
+      ? `可选产品 ${productCount} 个` +
+        (els.fProduct.value
+          ? `；当前产品下 Bug ${bugCount} 个`
+          : "。先选产品再选 Bug 号。")
+      : "暂无产品可选：请先登录并在「Bug 列表」加载产品/Bug，或使用已有修复跟进记录中的产品。";
+  }
+
+  function preparePendingForm() {
+    fillPendingProductSelect();
+    fillPendingBugSelect(els.fBugId.value || "");
+    updatePendingFormHint();
+  }
+
   function setFormVisible(show) {
     state.showForm = show;
     vscode.setState(state);
+    if (show) preparePendingForm();
     els.formPanel.classList.toggle("show", show);
   }
 
@@ -707,13 +884,27 @@
   els.btnOpenFile.addEventListener("click", () => post("openLogFile"));
   els.search.addEventListener("input", renderLog);
 
+  els.fProduct.addEventListener("change", () => {
+    fillPendingBugSelect("");
+    updatePendingFormHint();
+  });
+  els.fBugId.addEventListener("change", () => {
+    syncPendingBugTitle();
+  });
+
   els.btnSubmitForm.addEventListener("click", () => {
-    const product = els.fProduct.value.trim();
+    let product = els.fProduct.value.trim();
+    if (product === "当前筛选列表") {
+      product =
+        state.productName && state.productName !== "全部产品"
+          ? state.productName
+          : bugListProductName(bugs[0]) || product;
+    }
     const bugId = els.fBugId.value.trim();
     const title = els.fTitle.value.trim();
     const detail = els.fDetail.value.trim();
     if (!product || !bugId || !title || !detail) {
-      post("toast", { message: "请填写产品、Bug 号、标题与原因" });
+      post("toast", { message: "请选择产品、Bug 号，并填写短标题与原因" });
       return;
     }
     post("addPending", {
@@ -727,6 +918,8 @@
     });
     els.fTitle.value = "";
     els.fDetail.value = "";
+    els.fBugId.value = "";
+    els.fBugTitle.value = "";
     setFormVisible(false);
   });
 

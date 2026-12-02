@@ -672,10 +672,11 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
 
     <div class="form-panel" id="formPanel">
       <h3>登记待确认 / 待完善</h3>
+      <p class="hint" id="pendingFormHint">产品与 Bug 号来自侧边栏已加载列表及修复跟进已有记录；若选项为空，请先在「Bug 列表」加载对应产品。</p>
       <div class="form-grid">
-        <label>产品名<input id="fProduct" placeholder="例如：订单中心" /></label>
-        <label>Bug 号<input id="fBugId" placeholder="例如：1234" /></label>
-        <label>Bug 标题（可选）<input id="fBugTitle" placeholder="禅道标题" /></label>
+        <label>产品名<select id="fProduct"><option value="">请选择产品</option></select></label>
+        <label>Bug 号<select id="fBugId"><option value="">请先选择产品</option></select></label>
+        <label>Bug 标题（可选）<input id="fBugTitle" placeholder="选择 Bug 后自动填入" /></label>
         <label>类型<select id="fCategory">${categoryOptions}</select></label>
         <label>记录人<select id="fBy"><option value="user">用户</option><option value="ai">AI</option></select></label>
         <label>短标题<input id="fTitle" placeholder="一句话说明问题" /></label>
