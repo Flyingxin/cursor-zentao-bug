@@ -611,53 +611,59 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
           <button class="primary btn-sm" id="btnLoadBugs">刷新列表</button>
         </div>
       </div>
-      <div class="form-grid filters">
-        <label>产品
-          <select id="productSelect"><option value="all">全部产品</option></select>
-        </label>
-        <label>状态
-          <select id="statusSelect">
-            <option value="unclosed">未关闭</option>
-            <option value="all">全部</option>
-            <option value="active">激活</option>
-            <option value="resolved">已解决</option>
-            <option value="closed">已关闭</option>
-          </select>
-        </label>
-        <label>人员
-          <select id="assigneeSelect"><option value="all">全部人员</option></select>
-        </label>
-        <label>优先级
-          <select id="prioritySelect"><option value="all">全部优先级</option></select>
-        </label>
-        <label>开发角色
-          <select id="roleSelect">
-            <option value="frontend">前端</option>
-            <option value="backend">后端</option>
-            <option value="fullstack">全栈</option>
-          </select>
-        </label>
+      <div class="filters-bar">
+        <button type="button" class="ghost btn-sm" id="btnToggleFilters">收起筛选</button>
+        <span class="filters-summary hint" id="filtersSummary"></span>
       </div>
-      <div id="fullstackPaths" class="fullstack-paths hidden">
-        <div class="hint">全栈需填写前后端项目路径后，才能复制提示词并联动修改。</div>
-        <div class="path-row">
-          <label>前端路径
-            <input id="frontendPath" placeholder="例如 D:\\projects\\web-app" />
+      <div id="filtersWrap" class="filters-wrap">
+        <div class="form-grid filters">
+          <label>产品
+            <select id="productSelect"><option value="all">全部产品</option></select>
           </label>
-          <button class="btn-sm" id="btnPickFrontend" type="button">选择</button>
+          <label>状态
+            <select id="statusSelect">
+              <option value="unclosed">未关闭</option>
+              <option value="all">全部</option>
+              <option value="active">激活</option>
+              <option value="resolved">已解决</option>
+              <option value="closed">已关闭</option>
+            </select>
+          </label>
+          <label>人员
+            <select id="assigneeSelect"><option value="all">全部人员</option></select>
+          </label>
+          <label>优先级
+            <select id="prioritySelect"><option value="all">全部优先级</option></select>
+          </label>
+          <label>开发角色
+            <select id="roleSelect">
+              <option value="frontend">前端</option>
+              <option value="backend">后端</option>
+              <option value="fullstack">全栈</option>
+            </select>
+          </label>
         </div>
-        <div class="path-row">
-          <label>后端路径
-            <input id="backendPath" placeholder="例如 D:\\projects\\api-server" />
-          </label>
-          <button class="btn-sm" id="btnPickBackend" type="button">选择</button>
+        <div id="fullstackPaths" class="fullstack-paths hidden">
+          <div class="hint">全栈需填写前后端项目路径后，才能复制提示词并联动修改。</div>
+          <div class="path-row">
+            <label>前端路径
+              <input id="frontendPath" placeholder="例如 D:\\projects\\web-app" />
+            </label>
+            <button class="btn-sm" id="btnPickFrontend" type="button">选择</button>
+          </div>
+          <div class="path-row">
+            <label>后端路径
+              <input id="backendPath" placeholder="例如 D:\\projects\\api-server" />
+            </label>
+            <button class="btn-sm" id="btnPickBackend" type="button">选择</button>
+          </div>
         </div>
       </div>
       <input class="search" id="bugSearch" placeholder="Bug 号（如 101,102,103）或标题关键词" />
-      <div class="copy-all-row">
+      <div class="list-toolbar">
+        <div class="hint bugs-meta" id="bugsMeta"></div>
         <button class="primary btn-sm" id="btnCopyAllPrompts" title="按当前筛选结果，依次拉取并复制全部修复提示词">复制全部提示词</button>
       </div>
-      <div class="hint" id="bugsMeta"></div>
       <div id="bugList" class="bug-card-list"></div>
       <div class="empty" id="bugsEmpty">登录后默认加载全部产品未关闭 Bug。每个 Bug 一张卡片：可展开详情、开窗口查看，或复制提示词。</div>
     </div>

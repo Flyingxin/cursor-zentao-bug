@@ -7,6 +7,8 @@
       openBugCardId: null,
       /** @type {Record<string, boolean>} 产品节点展开状态；未记录时按是否有待确认默认展开 */
       productOpen: {},
+      /** 筛选区是否展开 */
+      filtersOpen: true,
       showForm: false,
       tab: "bugs",
       productId: "all",
@@ -76,6 +78,9 @@
     btnLoadBugs: $("btnLoadBugs"),
     bugSearch: $("bugSearch"),
     btnCopyAllPrompts: $("btnCopyAllPrompts"),
+    btnToggleFilters: $("btnToggleFilters"),
+    filtersWrap: $("filtersWrap"),
+    filtersSummary: $("filtersSummary"),
     bugList: $("bugList"),
     bugsEmpty: $("bugsEmpty"),
     bugsMeta: $("bugsMeta"),
@@ -278,13 +283,11 @@
 
     els.bugList.innerHTML = "";
     els.bugsEmpty.style.display = filtered.length ? "none" : "block";
-    const baseMeta = state.productName
-      ? `${state.productName} · ${filtered.length} 张卡片 / 接口共 ${bugsMeta.total || bugs.length} 条`
-      : `${filtered.length} 张卡片`;
+    const total = bugsMeta.total || bugs.length || 0;
     els.bugsMeta.textContent =
       filter.mode === "ids"
-        ? `${baseMeta}（按 ${filter.ids?.size || 0} 个 Bug 号筛选）`
-        : baseMeta;
+        ? `${filtered.length} / ${total} 条（Bug 号筛选）`
+        : `${filtered.length} / ${total} 条`;
     if (els.btnCopyAllPrompts) {
       els.btnCopyAllPrompts.disabled = filtered.length === 0;
       els.btnCopyAllPrompts.textContent = "复制全部提示词";
@@ -293,52 +296,55 @@
           ? `按当前筛选结果复制 ${filtered.length} 个 Bug 的提示词`
           : "当前没有可复制的 Bug";
     }
+    updateFiltersSummary();
 
     for (const bug of filtered) {
       const open = state.openBugCardId === bug.id;
       const item = document.createElement("article");
       item.className = `bug-item${open ? " open" : ""}`;
-      const pri = bug.priority ? `P${bug.priority}` : "P-";
-      const productLabel = bug.productName || state.productName || "";
+      const priNum = String(bug.priority ?? "").trim();
+      const pri = priNum ? `P${priNum}` : "P-";
+      const priClass =
+        priNum === "1" ? "pri-1" : priNum === "2" ? "pri-2" : priNum === "3" ? "pri-3" : "pri-other";
 
       const main = document.createElement("div");
       main.className = "bug-item-main";
       main.innerHTML = `
         <div class="bug-meta">
           <span class="badge">#${escapeHtml(bug.id)}</span>
-          <span class="badge">${escapeHtml(pri)}</span>
+          <span class="badge badge-pri ${priClass}">${escapeHtml(pri)}</span>
           <span class="badge">${escapeHtml(bug.status || "-")}</span>
-          <span class="badge">${escapeHtml(bug.assignedTo || "未指派")}</span>
-          ${productLabel ? `<span class="badge">${escapeHtml(productLabel)}</span>` : ""}
         </div>
         <div class="bug-title">${escapeHtml(bug.title || "（无标题）")}</div>
-        <div class="bug-sub">${open ? "点击收起详情" : "点击展开详情"}</div>
       `;
-      main.addEventListener("click", () => toggleBugCard(bug.id));
 
-      const actions = document.createElement("div");
-      actions.className = "bug-item-actions";
-      const promptProductName = bug.productName || state.productName || "";
+      const foot = document.createElement("div");
+      foot.className = "bug-item-foot";
+      const hint = document.createElement("span");
+      hint.className = "bug-item-hint";
+      hint.textContent = open ? "点击收起详情" : "点击展开详情";
 
       const btnCopy = document.createElement("button");
+      btnCopy.type = "button";
       btnCopy.className = "primary btn-sm";
       btnCopy.textContent = "复制提示词";
       btnCopy.addEventListener("click", (e) => {
         e.stopPropagation();
         post("copyBugPrompt", {
           bugId: bug.id,
-          productName: promptProductName,
+          productName: bug.productName || state.productName || "",
           role: els.roleSelect?.value || state.role || "frontend",
         });
       });
 
-      actions.append(btnCopy);
+      foot.append(hint, btnCopy);
 
       const detail = document.createElement("div");
       detail.className = "bug-item-detail";
       detail.innerHTML = renderDetailBody(bug.id);
 
-      item.append(main, actions, detail);
+      item.addEventListener("click", () => toggleBugCard(bug.id));
+      item.append(main, foot, detail);
       els.bugList.appendChild(item);
     }
   }
@@ -770,6 +776,46 @@
     });
   }
 
+  function updateFiltersSummary() {
+    if (!els.filtersSummary) return;
+    if (state.filtersOpen !== false) {
+      els.filtersSummary.textContent = "";
+      return;
+    }
+    const product =
+      state.productId === "all"
+        ? "全部产品"
+        : state.productName || "产品";
+    const statusText =
+      els.statusSelect?.selectedOptions[0]?.textContent || state.status || "";
+    const assigneeText =
+      els.assigneeSelect?.selectedOptions[0]?.textContent || state.assignee || "";
+    const priorityText =
+      state.priority && state.priority !== "all" ? `P${state.priority}` : "全部优先级";
+    const roleText =
+      els.roleSelect?.selectedOptions[0]?.textContent || state.role || "";
+    els.filtersSummary.textContent = [
+      product,
+      statusText,
+      assigneeText,
+      priorityText,
+      roleText,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+
+  function syncFiltersOpenUi() {
+    const open = state.filtersOpen !== false;
+    if (els.filtersWrap) {
+      els.filtersWrap.classList.toggle("collapsed", !open);
+    }
+    if (els.btnToggleFilters) {
+      els.btnToggleFilters.textContent = open ? "收起筛选" : "展开筛选";
+    }
+    updateFiltersSummary();
+  }
+
   els.tabs.forEach((btn) => {
     btn.addEventListener("click", () => setTab(btn.dataset.tab || "bugs"));
   });
@@ -784,6 +830,14 @@
 
   els.btnLogout.addEventListener("click", () => post("logout"));
   els.btnLoadBugs.addEventListener("click", requestBugs);
+
+  if (typeof state.filtersOpen !== "boolean") state.filtersOpen = true;
+  syncFiltersOpenUi();
+  els.btnToggleFilters?.addEventListener("click", () => {
+    state.filtersOpen = !(state.filtersOpen !== false);
+    vscode.setState(state);
+    syncFiltersOpenUi();
+  });
 
   els.productSelect.addEventListener("change", () => {
     const option = els.productSelect.selectedOptions[0];
