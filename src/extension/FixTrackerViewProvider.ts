@@ -300,10 +300,15 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
         const items = rawItems
           .map((item) => {
             const row = item as { bugId?: unknown; productName?: unknown };
+            const productName = String(row.productName ?? "").trim();
             return {
               bugId: String(row.bugId ?? "").trim(),
               productName:
-                String(row.productName ?? "").trim() || this.selectedProductName,
+                productName && productName !== "全部产品"
+                  ? productName
+                  : this.selectedProductName !== "全部产品"
+                    ? this.selectedProductName
+                    : "",
             };
           })
           .filter((item) => item.bugId);
@@ -311,8 +316,9 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
           void vscode.window.showWarningMessage("当前筛选结果为空，没有可复制的提示词。");
           break;
         }
-        const prompts: string[] = [];
-        const failed: string[] = [];
+        let prompt = "";
+        let okCount = 0;
+        let failed: string[] = [];
         await vscode.window.withProgress(
           {
             location: vscode.ProgressLocation.Notification,
@@ -320,44 +326,25 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
             cancellable: false,
           },
           async (progress) => {
-            for (let i = 0; i < items.length; i++) {
-              const item = items[i]!;
-              progress.report({
-                message: `${i + 1}/${items.length} · #${item.bugId}`,
-                increment: i === 0 ? 0 : 100 / items.length,
-              });
-              try {
-                const { prompt, summary } = await this.session.buildBugFixPrompt(
-                  item.bugId,
-                  item.productName,
-                  role,
-                );
-                prompts.push(
-                  [
-                    `========== Bug #${summary.id} ${summary.title || ""} ==========`,
-                    prompt,
-                  ].join("\n"),
-                );
-              } catch (error) {
-                failed.push(
-                  `#${item.bugId}（${error instanceof Error ? error.message : String(error)}）`,
-                );
-              }
-            }
+            progress.report({ message: `拉取 ${items.length} 个 Bug 详情…` });
+            const result = await this.session.buildBatchBugFixPrompt(items, role);
+            prompt = result.prompt;
+            okCount = result.summaries.length;
+            failed = result.failed;
           },
         );
-        if (!prompts.length) {
+        if (!okCount || !prompt.trim()) {
           void vscode.window.showErrorMessage(
-            `全部提示词生成失败：${failed.slice(0, 3).join("；")}`,
+            `全部提示词生成失败：${failed.slice(0, 3).join("；") || "无有效 Bug"}`,
           );
           break;
         }
-        await vscode.env.clipboard.writeText(prompts.join("\n\n"));
+        await vscode.env.clipboard.writeText(prompt);
         const failHint = failed.length
           ? `；失败 ${failed.length} 个：${failed.slice(0, 3).join("；")}`
           : "";
         void vscode.window.showInformationMessage(
-          `已复制 ${prompts.length} 个 Bug 提示词（角色：${this.session.devRoleLabel}）${failHint}。请到 Agent Ctrl+V。`,
+          `已复制 ${okCount} 个 Bug 提示词（公共规范已去重，角色：${this.session.devRoleLabel}）${failHint}。请到 Agent Ctrl+V。`,
         );
         break;
       }
@@ -400,6 +387,7 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
           frontendPath: this.session.frontendPath,
           backendPath: this.session.backendPath,
           workspaceRoot: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+          extensionRoot: this.extensionUri.fsPath,
         });
         await vscode.env.clipboard.writeText(prompt);
         void vscode.window.showInformationMessage(

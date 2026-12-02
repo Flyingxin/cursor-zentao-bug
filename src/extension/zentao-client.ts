@@ -1,4 +1,4 @@
-import { buildFixLogSpecSection } from "./fixLogSpec.js";
+import { buildRulesPathSection } from "./promptRules.js";
 
 export type ZenTaoConfig = {
   baseUrl: string;
@@ -314,40 +314,63 @@ export function summarizeBug(
   };
 }
 
-/** 生成可粘贴到 Cursor Agent 的修复提示词（不含账号密码）。 */
-export function buildFixPrompt(
-  summary: BugSummary,
-  options: {
-    productName?: string;
-    baseUrl?: string;
-    role?: string;
-    roleLabel?: string;
-    frontendPath?: string;
-    backendPath?: string;
-    /** 当前工作区根目录绝对路径；用于提示本机日志文件位置 */
-    workspaceRoot?: string;
-  } = {},
-): string {
-  const productName =
-    options.productName?.trim() ||
-    summary.productName?.trim() ||
-    String(summary.product || "");
-  const roleLabel = options.roleLabel?.trim() || options.role?.trim() || "未指定";
-  const role = options.role?.trim() || "";
-  const frontendPath = options.frontendPath?.trim() || "";
-  const backendPath = options.backendPath?.trim() || "";
-  const isFullstack = role === "fullstack";
-  const hasBothPaths = Boolean(frontendPath && backendPath);
+export type FixPromptOptions = {
+  productName?: string;
+  baseUrl?: string;
+  role?: string;
+  roleLabel?: string;
+  frontendPath?: string;
+  backendPath?: string;
+  /** 当前工作区根目录绝对路径；用于提示本机日志数据文件位置 */
+  workspaceRoot?: string;
+  /** 扩展安装根目录绝对路径；用于拼出 rules/*.md 本机路径 */
+  extensionRoot?: string;
+};
 
+/** 产品展示名：优先名称，避免提示词里只出现数字产品 ID。 */
+export function formatProductLabel(
+  productName?: string | number | null,
+  productId?: string | number | null,
+): string {
+  const name = String(productName ?? "").trim();
+  const id = String(productId ?? "").trim();
+  const nameIsNumeric = /^\d+$/.test(name);
+  const usefulName =
+    name && name !== "全部产品" && name !== "（未知）" && !nameIsNumeric
+      ? name
+      : "";
+  if (usefulName) {
+    return id && id !== usefulName ? `${usefulName}` : usefulName;
+  }
+  if (id) return `产品#${id}`;
+  if (name) return name;
+  return "（未知产品）";
+}
+
+/** 公共规范：只列扩展内规则文件绝对路径 + 角色/日志数据路径。 */
+export function buildCommonFixPromptSection(options: FixPromptOptions): string {
+  return buildRulesPathSection({
+    extensionRoot: options.extensionRoot,
+    workspaceRoot: options.workspaceRoot,
+    role: options.role,
+    roleLabel: options.roleLabel,
+    frontendPath: options.frontendPath,
+    backendPath: options.backendPath,
+  });
+}
+
+/** 单个 Bug 的差异信息（不含公共规范）。 */
+export function buildBugFactSection(
+  summary: BugSummary,
+  options: FixPromptOptions = {},
+): string {
+  const productLabel = formatProductLabel(
+    options.productName || summary.productName,
+    summary.product,
+  );
+  const roleLabel = options.roleLabel?.trim() || options.role?.trim() || "未指定";
   const lines: string[] = [
-    "请按禅道 Bug 工作流处理下面这个 Bug（先分析再改，不要一上来就改代码）。",
-    `- 当前开发角色：${roleLabel}${role ? `（${role}）` : ""}。`,
-    "- 严格遵循提示词中的【分析顺序】、【存疑规范】与【修复跟进日志】；凡存疑必须先按规范写入日志文件（pending_confirm），并立刻跳过改代码，等待我确认；不要只在聊天里提疑问，也不要先改一半。",
-    "- 改完后向我汇报：分层结论、原因、改动与验证方式。",
-    "",
-    buildFixLogSpecSection({ workspaceRoot: options.workspaceRoot }),
-    "",
-    `产品：${productName || "（未知）"}`,
+    `产品：${productLabel}`,
     `Bug：#${summary.id} ${summary.title}`,
     `状态：${summary.status || "（未知）"}`,
     `严重程度：${summary.severity || "-"} / 优先级：${summary.priority || "-"}`,
@@ -358,48 +381,13 @@ export function buildFixPrompt(
     `开发角色：${roleLabel}`,
   ];
 
-  if (isFullstack) {
-    lines.push(`前端项目路径：${frontendPath || "（未填写）"}`);
-    lines.push(`后端项目路径：${backendPath || "（未填写）"}`);
-    if (hasBothPaths) {
-      lines.push(
-        "- 全栈授权：已提供前后端路径。分析后若需联动修改，可在上述两个路径内一并改代码；不要越出这两个目录。",
-      );
-    } else {
-      lines.push(
-        "- 全栈限制：前后端项目路径未齐全。即使需联动也不可开改；写入 `cross_layer` 或 `info_insufficient`，提示用户在侧边栏补全路径后再复制提示词。",
-      );
-    }
-  }
-
   if (options.baseUrl) {
-    lines.push(`禅道地址：${options.baseUrl.replace(/\/+$/, "")}/bug-view-${summary.id}.html`);
+    lines.push(
+      `禅道地址：${options.baseUrl.replace(/\/+$/, "")}/bug-view-${summary.id}.html`,
+    );
   }
 
-  lines.push(
-    "",
-    "【分析顺序（必须按序执行）】",
-    "1. 需求合理性：不合理或歧义 → 存疑 `requirement_doubt`，写日志并跳过。",
-    "2. 三层定位：分别从【前端】【后端】【数据库】分析，并给出优先修改层排序。",
-    "3. 联动判断：需前端+后端（或再加数据库）一起改 → 记 `cross_layer`。非全栈，或全栈但未提供齐前后端路径 → 写日志并跳过。全栈且路径齐全 → 可在给定前后端路径内一并修改。",
-    "4. 角色匹配：优先层超出当前角色 → `role_mismatch`，写日志并跳过。",
-    "5. 仅在无阻塞性存疑（或用户已确认）时改代码。",
-    "",
-    "【存疑规范（命中任一条：记入日志 + 跳过；全栈有路径的联动修改除外）】",
-    "- `requirement_doubt`：需求不合理 / 缺验收标准 / 与现网冲突",
-    "- `cross_layer`：需多端联动；非全栈或全栈缺路径时跳过；全栈且路径齐全可按路径一并改，并建议记 note/cross_layer 说明联动点",
-    "- `role_mismatch`：超出当前角色",
-    "- `approach_change`：多种改法需选择",
-    "- `backend_api_missing` / `backend_logic`：后端接口缺失或逻辑不足",
-    "- `frontend_field_missing` / `frontend_field_wrong`：前端缺字段或字段错误",
-    "- `database_change`：需改表结构/数据",
-    "- `repro_unclear` / `info_insufficient`：复现不清或信息不足（含缺项目路径）",
-    "- `other`：其它需拍板项",
-    "- 铁律：阻塞性存疑 → pending_confirm → 跳过修改 → 等确认。",
-    "",
-    "【重现步骤 / 详情】",
-    summary.steps || "（无文字步骤）",
-  );
+  lines.push("", "【重现步骤 / 详情】", summary.steps || "（无文字步骤）");
 
   if (summary.imageUrls.length) {
     lines.push("", "【图片 URL】");
@@ -413,6 +401,61 @@ export function buildFixPrompt(
     lines.push("", "【视频 URL】");
     summary.videoUrls.forEach((url, i) => lines.push(`${i + 1}. ${url}`));
     lines.push("（说明：视频请以关键帧/文字为准；无法在线观看时我会补充说明。）");
+  }
+
+  return lines.join("\n");
+}
+
+/** 生成可粘贴到 Cursor Agent 的单 Bug 修复提示词（不含账号密码）。 */
+export function buildFixPrompt(
+  summary: BugSummary,
+  options: FixPromptOptions = {},
+): string {
+  return [
+    "请按禅道 Bug 工作流处理下面这个 Bug（先按序阅读规范文件，再分析；不要一上来就改代码）。",
+    buildCommonFixPromptSection(options),
+    "",
+    "######## Bug ########",
+    buildBugFactSection(summary, options),
+  ].join("\n");
+}
+
+/**
+ * 批量提示词：规范文件路径只列一次，其后按 Bug 列出差异信息。
+ */
+export function buildBatchFixPrompt(
+  summaries: BugSummary[],
+  options: FixPromptOptions = {},
+): string {
+  if (summaries.length === 0) return "";
+  if (summaries.length === 1) {
+    return buildFixPrompt(summaries[0]!, options);
+  }
+
+  const lines: string[] = [
+    `请按禅道 Bug 工作流处理下面 ${summaries.length} 个 Bug（先按序阅读规范文件，再分析；不要一上来就改代码）。`,
+    "- 请按出现顺序逐个处理；每个先分析，有存疑先写日志再处理下一个；未确认前不要改代码。",
+    "- 下方规范文件路径只列一次；各 Bug 段落仅含差异信息。",
+    "",
+    buildCommonFixPromptSection(options),
+    "",
+    "######## Bug 清单 ########",
+  ];
+
+  for (const summary of summaries) {
+    const productLabel = formatProductLabel(
+      options.productName || summary.productName,
+      summary.product,
+    );
+    const factOptions: FixPromptOptions = {
+      ...options,
+      productName: summary.productName || options.productName,
+    };
+    lines.push(
+      "",
+      `========== Bug #${summary.id} ${summary.title || ""}（${productLabel}） ==========`,
+      buildBugFactSection(summary, factOptions),
+    );
   }
 
   return lines.join("\n");

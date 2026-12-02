@@ -1,9 +1,12 @@
 import * as vscode from "vscode";
 import {
   ZenTaoClient,
+  buildBatchFixPrompt,
   buildFixPrompt,
+  formatProductLabel,
   summarizeBug,
   type BugSummary,
+  type FixPromptOptions,
 } from "./zentao-client.js";
 import {
   DEV_ROLE_LABELS,
@@ -35,11 +38,38 @@ export type BugListItem = {
 export class ZenTaoSession {
   private client: ZenTaoClient;
   private ready = false;
+  /** 产品 ID → 名称，避免提示词里产品只显示数字。 */
+  private readonly productNameById = new Map<string, string>();
 
   constructor(private readonly context: vscode.ExtensionContext) {
     const baseUrl =
       this.context.globalState.get<string>(STATE_BASE_URL) || DEFAULT_BASE_URL;
     this.client = new ZenTaoClient({ baseUrl });
+  }
+
+  private rememberProduct(id: string, name: string): void {
+    const pid = String(id || "").trim();
+    const pname = String(name || "").trim();
+    if (!pid || !pname || pname === "全部产品" || /^\d+$/.test(pname)) return;
+    this.productNameById.set(pid, pname);
+  }
+
+  resolveProductName(
+    productName?: string,
+    productId?: string | number,
+  ): string {
+    const rawName = String(productName ?? "").trim();
+    const id = String(productId ?? "").trim();
+    if (rawName && rawName !== "全部产品" && !/^\d+$/.test(rawName)) {
+      if (id) this.rememberProduct(id, rawName);
+      return rawName;
+    }
+    const fromId = id ? this.productNameById.get(id) : undefined;
+    const fromNameAsId =
+      rawName && /^\d+$/.test(rawName)
+        ? this.productNameById.get(rawName)
+        : undefined;
+    return formatProductLabel(fromId || fromNameAsId || rawName, id || rawName);
   }
 
   get baseUrl(): string {
@@ -164,11 +194,15 @@ export class ZenTaoSession {
   async listProducts(): Promise<ProductItem[]> {
     this.ensureReady();
     const result = await this.client.listProducts(1, 100);
-    return (result.products ?? []).map((p) => ({
-      id: String(p.id),
-      name: p.name,
-      status: p.status,
-    }));
+    return (result.products ?? []).map((p) => {
+      const item = {
+        id: String(p.id),
+        name: p.name,
+        status: p.status,
+      };
+      this.rememberProduct(item.id, item.name);
+      return item;
+    });
   }
 
   async listBugs(input: {
@@ -227,6 +261,7 @@ export class ZenTaoSession {
           ...mergedUsers,
           ...result.users,
         });
+        this.rememberProduct(String(product.id), product.name);
         mergedBugs.push({
           id: String(summary.id),
           title: summary.title,
@@ -283,8 +318,23 @@ export class ZenTaoSession {
     this.ensureReady();
     const bug = await this.client.getBug(Number(bugId));
     const summary = summarizeBug(bug, this.client.getBaseUrl());
-    summary.productName = productName || String(summary.product || "");
+    summary.productName = this.resolveProductName(
+      productName || summary.productName,
+      summary.product,
+    );
     return summary;
+  }
+
+  private buildPromptOptions(): FixPromptOptions {
+    return {
+      baseUrl: this.client.getBaseUrl(),
+      role: this.devRole,
+      roleLabel: this.devRoleLabel,
+      frontendPath: this.frontendPath,
+      backendPath: this.backendPath,
+      workspaceRoot: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+      extensionRoot: this.context.extensionUri.fsPath,
+    };
   }
 
   async buildBugFixPrompt(
@@ -296,17 +346,36 @@ export class ZenTaoSession {
       await this.setDevRole(role);
     }
     const summary = await this.getBugDetail(bugId, productName);
-    const workspaceRoot =
-      vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     const prompt = buildFixPrompt(summary, {
-      productName: summary.productName || productName,
-      baseUrl: this.client.getBaseUrl(),
-      role: this.devRole,
-      roleLabel: this.devRoleLabel,
-      frontendPath: this.frontendPath,
-      backendPath: this.backendPath,
-      workspaceRoot,
+      ...this.buildPromptOptions(),
+      productName: summary.productName,
     });
     return { prompt, summary };
+  }
+
+  async buildBatchBugFixPrompt(
+    items: Array<{ bugId: string; productName?: string }>,
+    role?: string,
+  ): Promise<{ prompt: string; summaries: BugSummary[]; failed: string[] }> {
+    if (role) {
+      await this.setDevRole(role);
+    }
+    const summaries: BugSummary[] = [];
+    const failed: string[] = [];
+    for (const item of items) {
+      try {
+        const summary = await this.getBugDetail(
+          item.bugId,
+          item.productName || "",
+        );
+        summaries.push(summary);
+      } catch (error) {
+        failed.push(
+          `#${item.bugId}（${error instanceof Error ? error.message : String(error)}）`,
+        );
+      }
+    }
+    const prompt = buildBatchFixPrompt(summaries, this.buildPromptOptions());
+    return { prompt, summaries, failed };
   }
 }
