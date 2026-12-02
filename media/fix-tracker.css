@@ -13,6 +13,12 @@
 
 * { box-sizing: border-box; }
 
+html {
+  /* 预留纵向滚动槽，避免卡片变多出现滚动条时挤窄内容区 */
+  scrollbar-gutter: stable;
+  overflow-y: scroll;
+}
+
 html, body {
   margin: 0;
   padding: 0;
@@ -20,9 +26,13 @@ html, body {
   font-size: var(--vscode-font-size);
   color: var(--vscode-foreground);
   background: var(--vscode-sideBar-background);
+  max-width: 100%;
 }
 
-body { padding: 10px; }
+body {
+  padding: 10px;
+  overflow-x: hidden;
+}
 
 .tabs {
   display: grid;
@@ -93,6 +103,16 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   margin-bottom: 8px;
 }
 
+.copy-all-row {
+  display: flex;
+  justify-content: flex-end;
+  margin: -2px 0 8px;
+}
+
+.copy-all-row button {
+  flex: 0 0 auto;
+}
+
 .hint {
   color: var(--muted);
   font-size: 12px;
@@ -139,11 +159,19 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   min-width: 0;
 }
 
+.session-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .session-user .bug-title {
   font-size: 12px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .session-user .bug-sub {
@@ -155,14 +183,25 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .session-right {
   display: flex;
   align-items: center;
-  gap: 4px;
   flex-shrink: 0;
 }
 
+.session-name-row #btnLogout {
+  flex: 0 0 auto;
+  width: auto;
+  white-space: nowrap;
+}
+
+button.btn-xs {
+  padding: 1px 8px;
+  font-size: 10px;
+  line-height: 1.25;
+}
+
 button.btn-sm {
-  padding: 2px 6px;
-  font-size: 11px;
-  line-height: 1.3;
+  padding: 4px 10px;
+  font-size: 12px;
+  line-height: 1.35;
 }
 
 .fullstack-paths {

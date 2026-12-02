@@ -74,8 +74,8 @@
     btnPickFrontend: $("btnPickFrontend"),
     btnPickBackend: $("btnPickBackend"),
     btnLoadBugs: $("btnLoadBugs"),
-    btnLoadProducts: $("btnLoadProducts"),
     bugSearch: $("bugSearch"),
+    btnCopyAllPrompts: $("btnCopyAllPrompts"),
     bugList: $("bugList"),
     bugsEmpty: $("bugsEmpty"),
     bugsMeta: $("bugsMeta"),
@@ -233,20 +233,66 @@
     renderBugs();
   }
 
+  /** 规范化 Bug 号：去掉 # 与空白 */
+  function normalizeBugId(value) {
+    return String(value ?? "")
+      .trim()
+      .replace(/^#/, "")
+      .trim();
+  }
+
+  /**
+   * 解析搜索框：
+   * - 含逗号（中/英文）→ 按多个 Bug 号精确筛选
+   * - 否则按 Bug 号 / 标题 / 状态 / 优先级关键词（不含指派人，人员用下拉）
+   */
+  function parseBugSearch(raw) {
+    const text = String(raw ?? "").trim();
+    if (!text) return { mode: "all" };
+    if (/[,，]/.test(text)) {
+      const ids = text
+        .split(/[,，]/)
+        .map((part) => normalizeBugId(part))
+        .filter(Boolean);
+      return { mode: "ids", ids: new Set(ids) };
+    }
+    return { mode: "text", q: text.toLowerCase() };
+  }
+
+  function getFilteredBugs() {
+    const filter = parseBugSearch(els.bugSearch?.value || "");
+    if (filter.mode === "all") return bugs.slice();
+    if (filter.mode === "ids") {
+      const idSet = filter.ids || new Set();
+      return bugs.filter((b) => idSet.has(normalizeBugId(b.id)));
+    }
+    const q = filter.q || "";
+    return bugs.filter((b) =>
+      `${b.id} ${b.title} ${b.status} ${b.priority}`.toLowerCase().includes(q),
+    );
+  }
+
   function renderBugs() {
-    const q = (els.bugSearch.value || "").trim().toLowerCase();
-    const filtered = bugs.filter((b) => {
-      if (!q) return true;
-      return `${b.id} ${b.title} ${b.assignedTo} ${b.status} ${b.priority}`
-        .toLowerCase()
-        .includes(q);
-    });
+    const filtered = getFilteredBugs();
+    const filter = parseBugSearch(els.bugSearch?.value || "");
 
     els.bugList.innerHTML = "";
     els.bugsEmpty.style.display = filtered.length ? "none" : "block";
-    els.bugsMeta.textContent = state.productName
+    const baseMeta = state.productName
       ? `${state.productName} · ${filtered.length} 张卡片 / 接口共 ${bugsMeta.total || bugs.length} 条`
-      : "";
+      : `${filtered.length} 张卡片`;
+    els.bugsMeta.textContent =
+      filter.mode === "ids"
+        ? `${baseMeta}（按 ${filter.ids?.size || 0} 个 Bug 号筛选）`
+        : baseMeta;
+    if (els.btnCopyAllPrompts) {
+      els.btnCopyAllPrompts.disabled = filtered.length === 0;
+      els.btnCopyAllPrompts.textContent = "复制全部提示词";
+      els.btnCopyAllPrompts.title =
+        filtered.length > 0
+          ? `按当前筛选结果复制 ${filtered.length} 个 Bug 的提示词`
+          : "当前没有可复制的 Bug";
+    }
 
     for (const bug of filtered) {
       const open = state.openBugCardId === bug.id;
@@ -560,7 +606,6 @@
   });
 
   els.btnLogout.addEventListener("click", () => post("logout"));
-  els.btnLoadProducts.addEventListener("click", () => post("loadProducts"));
   els.btnLoadBugs.addEventListener("click", requestBugs);
 
   els.productSelect.addEventListener("change", () => {
@@ -641,6 +686,21 @@
 
   els.bugSearch.addEventListener("input", renderBugs);
 
+  els.btnCopyAllPrompts?.addEventListener("click", () => {
+    const filtered = getFilteredBugs();
+    if (!filtered.length) {
+      post("toast", { message: "当前没有可复制的 Bug，请先加载列表或调整筛选" });
+      return;
+    }
+    post("copyAllBugPrompts", {
+      role: els.roleSelect?.value || state.role || "frontend",
+      items: filtered.map((bug) => ({
+        bugId: bug.id,
+        productName: bug.productName || state.productName || "",
+      })),
+    });
+  });
+
   els.btnAdd.addEventListener("click", () => setFormVisible(true));
   els.btnCancelForm.addEventListener("click", () => setFormVisible(false));
   els.btnRefresh.addEventListener("click", () => post("refreshLog"));
@@ -683,7 +743,7 @@
           selfName && selfName !== selfAccount
             ? `${selfName}（${selfAccount}）`
             : selfName || selfAccount;
-        els.sessionAccount.textContent = `已登录：${showName}`;
+        els.sessionAccount.textContent = showName;
         els.sessionBase.textContent = msg.baseUrl || "";
         if (msg.baseUrl) els.baseUrl.value = msg.baseUrl;
         if (msg.account) els.account.value = msg.account;

@@ -99,6 +99,28 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
     return result?.[0]?.fsPath;
   }
 
+  /** 设置角色；全栈缺路径时提示并返回 false。 */
+  private async ensureRoleReadyForPrompt(role: string): Promise<boolean> {
+    await this.session.setDevRole(role);
+    if (role === "fullstack" && !this.session.hasFullstackPaths()) {
+      void vscode.window.showWarningMessage(
+        "全栈角色需先填写前端与后端项目路径，才能复制提示词并一并修改。",
+      );
+      if (this.view) {
+        await this.view.webview.postMessage({
+          type: "roleState",
+          role: this.session.devRole,
+          roleLabel: this.session.devRoleLabel,
+          frontendPath: this.session.frontendPath,
+          backendPath: this.session.backendPath,
+          requirePaths: true,
+        });
+      }
+      return false;
+    }
+    return true;
+  }
+
   private postLogData(): void {
     if (!this.view) return;
     void this.view.webview.postMessage({
@@ -157,9 +179,6 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
             total: 0,
           });
         }
-        break;
-      case "loadProducts":
-        await this.pushProducts();
         break;
       case "loadBugs": {
         this.selectedProductId = String(message.productId ?? "");
@@ -262,34 +281,84 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
         const productName =
           String(message.productName ?? "") || this.selectedProductName;
         const role = String(message.role ?? "") || this.session.devRole;
-        await this.session.setDevRole(role);
-        if (role === "fullstack" && !this.session.hasFullstackPaths()) {
-          void vscode.window.showWarningMessage(
-            "全栈角色需先填写前端与后端项目路径，才能复制提示词并一并修改。",
-          );
-          if (this.view) {
-            await this.view.webview.postMessage({
-              type: "roleState",
-              role: this.session.devRole,
-              roleLabel: this.session.devRoleLabel,
-              frontendPath: this.session.frontendPath,
-              backendPath: this.session.backendPath,
-              requirePaths: true,
-            });
-          }
-          break;
-        }
+        if (!(await this.ensureRoleReadyForPrompt(role))) break;
         const { prompt, summary } = await this.session.buildBugFixPrompt(
           bugId,
           productName,
           role,
         );
         await vscode.env.clipboard.writeText(prompt);
-        const pick = await vscode.window.showInformationMessage(
+        void vscode.window.showInformationMessage(
           `已复制 Bug #${summary.id} 提示词（角色：${this.session.devRoleLabel}）。请到 Agent 对话 Ctrl+V。`,
-          "知道了",
         );
-        void pick;
+        break;
+      }
+      case "copyAllBugPrompts": {
+        const role = String(message.role ?? "") || this.session.devRole;
+        if (!(await this.ensureRoleReadyForPrompt(role))) break;
+        const rawItems = Array.isArray(message.items) ? message.items : [];
+        const items = rawItems
+          .map((item) => {
+            const row = item as { bugId?: unknown; productName?: unknown };
+            return {
+              bugId: String(row.bugId ?? "").trim(),
+              productName:
+                String(row.productName ?? "").trim() || this.selectedProductName,
+            };
+          })
+          .filter((item) => item.bugId);
+        if (!items.length) {
+          void vscode.window.showWarningMessage("当前筛选结果为空，没有可复制的提示词。");
+          break;
+        }
+        const prompts: string[] = [];
+        const failed: string[] = [];
+        await vscode.window.withProgress(
+          {
+            location: vscode.ProgressLocation.Notification,
+            title: "正在批量生成 Bug 提示词",
+            cancellable: false,
+          },
+          async (progress) => {
+            for (let i = 0; i < items.length; i++) {
+              const item = items[i]!;
+              progress.report({
+                message: `${i + 1}/${items.length} · #${item.bugId}`,
+                increment: i === 0 ? 0 : 100 / items.length,
+              });
+              try {
+                const { prompt, summary } = await this.session.buildBugFixPrompt(
+                  item.bugId,
+                  item.productName,
+                  role,
+                );
+                prompts.push(
+                  [
+                    `========== Bug #${summary.id} ${summary.title || ""} ==========`,
+                    prompt,
+                  ].join("\n"),
+                );
+              } catch (error) {
+                failed.push(
+                  `#${item.bugId}（${error instanceof Error ? error.message : String(error)}）`,
+                );
+              }
+            }
+          },
+        );
+        if (!prompts.length) {
+          void vscode.window.showErrorMessage(
+            `全部提示词生成失败：${failed.slice(0, 3).join("；")}`,
+          );
+          break;
+        }
+        await vscode.env.clipboard.writeText(prompts.join("\n\n"));
+        const failHint = failed.length
+          ? `；失败 ${failed.length} 个：${failed.slice(0, 3).join("；")}`
+          : "";
+        void vscode.window.showInformationMessage(
+          `已复制 ${prompts.length} 个 Bug 提示词（角色：${this.session.devRoleLabel}）${failHint}。请到 Agent Ctrl+V。`,
+        );
         break;
       }
       case "copyDoubtPrompt": {
@@ -542,15 +611,16 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
     <div id="sessionBox" class="card hidden">
       <div class="session-row">
         <div class="session-left">
-          <button class="ghost btn-sm" id="btnLogout">退出</button>
           <div class="session-user">
-            <div class="bug-title" id="sessionAccount">已登录</div>
+            <div class="session-name-row">
+              <div class="bug-title" id="sessionAccount"></div>
+              <button class="ghost btn-xs" id="btnLogout">退出</button>
+            </div>
             <div class="bug-sub" id="sessionBase"></div>
           </div>
         </div>
         <div class="session-right">
           <button class="primary btn-sm" id="btnLoadBugs">刷新列表</button>
-          <button class="btn-sm" id="btnLoadProducts">刷新产品</button>
         </div>
       </div>
       <div class="form-grid filters">
@@ -595,7 +665,10 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
           <button class="btn-sm" id="btnPickBackend" type="button">选择</button>
         </div>
       </div>
-      <input class="search" id="bugSearch" placeholder="搜索 Bug 号 / 标题 / 指派人" />
+      <input class="search" id="bugSearch" placeholder="Bug 号（如 101,102,103）或标题关键词" />
+      <div class="copy-all-row">
+        <button class="primary btn-sm" id="btnCopyAllPrompts" title="按当前筛选结果，依次拉取并复制全部修复提示词">复制全部提示词</button>
+      </div>
       <div class="hint" id="bugsMeta"></div>
       <div id="bugList" class="bug-card-list"></div>
       <div class="empty" id="bugsEmpty">登录后默认加载全部产品未关闭 Bug。每个 Bug 一张卡片：可展开详情、开窗口查看，或复制提示词。</div>
