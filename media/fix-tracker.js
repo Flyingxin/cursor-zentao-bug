@@ -106,6 +106,11 @@
     vscode.postMessage({ type, ...payload });
   }
 
+  /** 持久化 UI 状态；tab 固定存 bugs，打开扩展始终进 Bug 列表 */
+  function saveState() {
+    vscode.setState({ ...state, tab: "bugs" });
+  }
+
   function escapeHtml(text) {
     return String(text ?? "")
       .replace(/&/g, "&amp;")
@@ -124,9 +129,15 @@
     }
   }
 
-  function setTab(tab) {
+  function setTab(tab, persist = true) {
     state.tab = tab;
-    vscode.setState(state);
+    // 进入修复跟进时不默认弹出「登记待确认」
+    if (tab === "log" && state.showForm) {
+      state.showForm = false;
+      els.formPanel?.classList.remove("show");
+    }
+    // Tab 不持久化：下次打开扩展始终回到 Bug 列表
+    if (persist) saveState();
     els.tabs.forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.tab === tab);
     });
@@ -167,7 +178,7 @@
   function renderAssignees() {
     const current = resolveAssigneeDefault(assignees);
     state.assignee = current;
-    vscode.setState(state);
+    saveState();
     els.assigneeSelect.innerHTML =
       `<option value="all">全部人员</option>` +
       assignees
@@ -227,7 +238,7 @@
   function toggleBugCard(bugId) {
     const next = state.openBugCardId === bugId ? null : bugId;
     state.openBugCardId = next;
-    vscode.setState(state);
+    saveState();
     if (next && !bugDetails[next] && bugDetailStatus[next] !== "loading") {
       bugDetailStatus[next] = "loading";
       post("getBugDetail", {
@@ -417,7 +428,7 @@
   function toggleProduct(product, nextOpen) {
     if (!state.productOpen) state.productOpen = {};
     state.productOpen[product] = nextOpen;
-    vscode.setState(state);
+    saveState();
     renderLog();
   }
 
@@ -444,7 +455,7 @@
     `;
     head.addEventListener("click", () => {
       state.openBugId = open ? null : bug.id;
-      vscode.setState(state);
+      saveState();
       renderLog();
     });
 
@@ -797,7 +808,7 @@
 
   function setFormVisible(show) {
     state.showForm = show;
-    vscode.setState(state);
+    saveState();
     if (show) preparePendingForm();
     els.formPanel.classList.toggle("show", show);
   }
@@ -817,7 +828,7 @@
         (!looksLikeProductId(fromOption) ? fromOption : "") ||
         productId;
       state.productName = productName;
-      vscode.setState(state);
+      saveState();
     }
     // 人员列表尚未返回时先不过滤，回来后再按登录用户本人本地筛选
     const assignee =
@@ -893,7 +904,7 @@
   syncFiltersOpenUi();
   els.btnToggleFilters?.addEventListener("click", () => {
     state.filtersOpen = !(state.filtersOpen !== false);
-    vscode.setState(state);
+    saveState();
     syncFiltersOpenUi();
   });
 
@@ -910,26 +921,26 @@
         (!looksLikeProductId(fromOption) ? fromOption : "") ||
         state.productId;
     }
-    vscode.setState(state);
+    saveState();
     requestBugs();
   });
 
   els.statusSelect.addEventListener("change", () => {
     state.status = els.statusSelect.value || "unclosed";
-    vscode.setState(state);
+    saveState();
     requestBugs();
   });
 
   els.assigneeSelect.addEventListener("change", () => {
     state.assignee = els.assigneeSelect.value || "all";
     state.assigneeManual = true;
-    vscode.setState(state);
+    saveState();
     requestBugs();
   });
 
   els.prioritySelect.addEventListener("change", () => {
     state.priority = els.prioritySelect.value || "all";
-    vscode.setState(state);
+    saveState();
     requestBugs();
   });
 
@@ -950,7 +961,7 @@
   function saveProjectPaths() {
     state.frontendPath = (els.frontendPath?.value || "").trim();
     state.backendPath = (els.backendPath?.value || "").trim();
-    vscode.setState(state);
+    saveState();
     post("setProjectPaths", {
       frontendPath: state.frontendPath,
       backendPath: state.backendPath,
@@ -962,7 +973,7 @@
     syncFullstackPathsUi(false);
     els.roleSelect.addEventListener("change", () => {
       state.role = els.roleSelect.value || "frontend";
-      vscode.setState(state);
+      saveState();
       syncFullstackPathsUi(false);
       post("setDevRole", { role: state.role });
     });
@@ -1071,7 +1082,7 @@
         }
         if (msg.frontendPath != null) state.frontendPath = msg.frontendPath;
         if (msg.backendPath != null) state.backendPath = msg.backendPath;
-        vscode.setState(state);
+        saveState();
         syncFullstackPathsUi(false);
       } else {
         selfName = "";
@@ -1083,13 +1094,13 @@
       els.roleSelect.value = state.role;
       if (msg.frontendPath != null) state.frontendPath = msg.frontendPath;
       if (msg.backendPath != null) state.backendPath = msg.backendPath;
-      vscode.setState(state);
+      saveState();
       syncFullstackPathsUi(!!msg.requirePaths);
     }
     if (msg.type === "projectPaths") {
       if (msg.frontendPath != null) state.frontendPath = msg.frontendPath;
       if (msg.backendPath != null) state.backendPath = msg.backendPath;
-      vscode.setState(state);
+      saveState();
       syncFullstackPathsUi(false);
     }
     if (msg.type === "setProducts") {
@@ -1127,7 +1138,7 @@
       if (!state.assigneeManual && state.assignee !== "all") {
         bugs = bugs.filter((b) => b.assignedTo === state.assignee);
       }
-      vscode.setState(state);
+      saveState();
       renderBugs();
     }
     if (msg.type === "autoLoadBugs") {
@@ -1144,14 +1155,19 @@
     if (msg.type === "setLogData") {
       logStore = msg.store || { version: 1, bugs: [] };
       labels = msg.labels || labels;
-      if (state.showForm) els.formPanel.classList.add("show");
       renderLog();
     }
   });
 
   els.statusSelect.value = state.status || "unclosed";
   state.priority = state.priority || "all";
+  // 不恢复「登记待确认」展开态，避免打开修复跟进就弹出表单
+  state.showForm = false;
+  els.formPanel?.classList.remove("show");
+  // 打开扩展始终进入 Bug 列表，不使用缓存的 tab
+  state.tab = "bugs";
   renderPriorities();
-  setTab(state.tab || "bugs");
+  setTab("bugs", false);
+  saveState();
   post("ready");
 })();
