@@ -15,6 +15,8 @@ const SECRET_ACCOUNT = "zentao.account";
 const SECRET_PASSWORD = "zentao.password";
 const STATE_BASE_URL = "zentao.baseUrl";
 const STATE_DEV_ROLE = "zentao.devRole";
+const STATE_FRONTEND_PATH = "zentao.frontendPath";
+const STATE_BACKEND_PATH = "zentao.backendPath";
 const DEFAULT_BASE_URL = "https://zentao.shlongyi.cn";
 const DEFAULT_DEV_ROLE: DevRole = "frontend";
 
@@ -66,6 +68,46 @@ export class ZenTaoSession {
     const next = isDevRole(role) ? role : DEFAULT_DEV_ROLE;
     await this.context.globalState.update(STATE_DEV_ROLE, next);
     return next;
+  }
+
+  get frontendPath(): string {
+    return (
+      this.context.workspaceState.get<string>(STATE_FRONTEND_PATH) ||
+      this.context.globalState.get<string>(STATE_FRONTEND_PATH) ||
+      ""
+    ).trim();
+  }
+
+  get backendPath(): string {
+    return (
+      this.context.workspaceState.get<string>(STATE_BACKEND_PATH) ||
+      this.context.globalState.get<string>(STATE_BACKEND_PATH) ||
+      ""
+    ).trim();
+  }
+
+  async setProjectPaths(input: {
+    frontendPath?: string;
+    backendPath?: string;
+  }): Promise<{ frontendPath: string; backendPath: string }> {
+    if (input.frontendPath !== undefined) {
+      const value = input.frontendPath.trim();
+      await this.context.workspaceState.update(STATE_FRONTEND_PATH, value);
+      await this.context.globalState.update(STATE_FRONTEND_PATH, value);
+    }
+    if (input.backendPath !== undefined) {
+      const value = input.backendPath.trim();
+      await this.context.workspaceState.update(STATE_BACKEND_PATH, value);
+      await this.context.globalState.update(STATE_BACKEND_PATH, value);
+    }
+    return {
+      frontendPath: this.frontendPath,
+      backendPath: this.backendPath,
+    };
+  }
+
+  hasFullstackPaths(): boolean {
+    return Boolean(this.frontendPath && this.backendPath);
   }
 
   isLoggedIn(): boolean {
@@ -259,6 +301,8 @@ export class ZenTaoSession {
       baseUrl: this.client.getBaseUrl(),
       role: this.devRole,
       roleLabel: this.devRoleLabel,
+      frontendPath: this.frontendPath,
+      backendPath: this.backendPath,
     });
     return { prompt, summary };
   }

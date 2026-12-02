@@ -165,6 +165,44 @@ button.btn-sm {
   line-height: 1.3;
 }
 
+.fullstack-paths {
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  padding: 8px;
+  margin-bottom: 8px;
+  background: color-mix(in srgb, var(--vscode-editor-background) 80%, transparent);
+}
+
+.fullstack-paths.highlight {
+  border-color: var(--wait);
+}
+
+.path-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+  align-items: end;
+  margin-bottom: 6px;
+}
+
+.path-row:last-child {
+  margin-bottom: 0;
+}
+
+.path-row label {
+  display: grid;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.path-row input {
+  width: 100%;
+  padding: 3px 6px;
+  font-size: 11px;
+}
+
 .form-grid {
   display: grid;
   gap: 8px;

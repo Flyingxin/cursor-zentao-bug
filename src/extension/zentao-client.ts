@@ -320,6 +320,8 @@ export function buildFixPrompt(
     baseUrl?: string;
     role?: string;
     roleLabel?: string;
+    frontendPath?: string;
+    backendPath?: string;
   } = {},
 ): string {
   const productName =
@@ -328,12 +330,15 @@ export function buildFixPrompt(
     String(summary.product || "");
   const roleLabel = options.roleLabel?.trim() || options.role?.trim() || "未指定";
   const role = options.role?.trim() || "";
+  const frontendPath = options.frontendPath?.trim() || "";
+  const backendPath = options.backendPath?.trim() || "";
+  const isFullstack = role === "fullstack";
+  const hasBothPaths = Boolean(frontendPath && backendPath);
 
   const lines: string[] = [
     "请按禅道 Bug 工作流处理下面这个 Bug（先分析再改，不要一上来就改代码）。",
     `- 当前开发角色：${roleLabel}${role ? `（${role}）` : ""}。`,
     "- 严格遵循提示词中的【分析顺序】与【存疑规范】；凡存疑必须先写入工作区 `.cursor/zentao-fix-log.json`（pending_confirm），并立刻跳过改代码，等待我确认；不要只在聊天里提疑问，也不要先改一半。",
-    "- 若需前端+后端（或再加数据库）联动才能修好 → 存疑 `cross_layer`，写清各端要改什么，然后跳过。",
     "- 改完后向我汇报：分层结论、原因、改动与验证方式。",
     "",
     `产品：${productName || "（未知）"}`,
@@ -347,6 +352,20 @@ export function buildFixPrompt(
     `开发角色：${roleLabel}`,
   ];
 
+  if (isFullstack) {
+    lines.push(`前端项目路径：${frontendPath || "（未填写）"}`);
+    lines.push(`后端项目路径：${backendPath || "（未填写）"}`);
+    if (hasBothPaths) {
+      lines.push(
+        "- 全栈授权：已提供前后端路径。分析后若需联动修改，可在上述两个路径内一并改代码；不要越出这两个目录。",
+      );
+    } else {
+      lines.push(
+        "- 全栈限制：前后端项目路径未齐全。即使需联动也不可开改；写入 `cross_layer` 或 `info_insufficient`，提示用户在侧边栏补全路径后再复制提示词。",
+      );
+    }
+  }
+
   if (options.baseUrl) {
     lines.push(`禅道地址：${options.baseUrl.replace(/\/+$/, "")}/bug-view-${summary.id}.html`);
   }
@@ -354,24 +373,23 @@ export function buildFixPrompt(
   lines.push(
     "",
     "【分析顺序（必须按序执行）】",
-    "1. 需求合理性：该 Bug/诉求是否合理、是否与现有产品行为冲突、是否缺验收标准。不合理或歧义 → 存疑 `requirement_doubt`，写日志并跳过改代码。",
-    "2. 三层定位：分别从【前端】【后端】【数据库】分析可能根因，并给出建议优先修改层（可多选但要排序）。",
-    "3. 联动判断：若必须前端+后端（或再加数据库）一起改才能闭环 → 存疑 `cross_layer`，在日志 detail 写清各端改动点与依赖顺序，然后跳过（即使角色是全栈，也先记入等确认，除非用户已明确授权本次一并改）。",
-    "4. 角色匹配：若优先修改层与当前开发角色不匹配 → 存疑 `role_mismatch`，说明建议由谁改、本角色边界，写日志并跳过。",
-    "5. 仅在「无任何存疑」或「用户已确认」时，才动手改代码。",
+    "1. 需求合理性：不合理或歧义 → 存疑 `requirement_doubt`，写日志并跳过。",
+    "2. 三层定位：分别从【前端】【后端】【数据库】分析，并给出优先修改层排序。",
+    "3. 联动判断：需前端+后端（或再加数据库）一起改 → 记 `cross_layer`。非全栈，或全栈但未提供齐前后端路径 → 写日志并跳过。全栈且路径齐全 → 可在给定前后端路径内一并修改。",
+    "4. 角色匹配：优先层超出当前角色 → `role_mismatch`，写日志并跳过。",
+    "5. 仅在无阻塞性存疑（或用户已确认）时改代码。",
     "",
-    "【存疑规范（命中任一条：必须记入日志 + 跳过改代码）】",
-    "- `requirement_doubt`：需求不合理 / 互相矛盾 / 缺验收标准 / 与现网行为冲突",
-    "- `cross_layer`：需前端+后端（和/或数据库）联动修改才能修好",
-    "- `role_mismatch`：根因主要在其它端，超出当前角色",
-    "- `approach_change`：多种改法需选择，或要换方案",
+    "【存疑规范（命中任一条：记入日志 + 跳过；全栈有路径的联动修改除外）】",
+    "- `requirement_doubt`：需求不合理 / 缺验收标准 / 与现网冲突",
+    "- `cross_layer`：需多端联动；非全栈或全栈缺路径时跳过；全栈且路径齐全可按路径一并改，并建议记 note/cross_layer 说明联动点",
+    "- `role_mismatch`：超出当前角色",
+    "- `approach_change`：多种改法需选择",
     "- `backend_api_missing` / `backend_logic`：后端接口缺失或逻辑不足",
     "- `frontend_field_missing` / `frontend_field_wrong`：前端缺字段或字段错误",
-    "- `database_change`：需要改表结构、索引、历史数据或初始化数据",
-    "- `repro_unclear`：无法按步骤复现 / 环境不一致",
-    "- `info_insufficient`：缺截图、缺接口契约、缺库表信息等",
-    "- `other`：其它任何不确定、需用户拍板的情况",
-    "- 铁律：凡存疑 → 写入 pending_confirm → 跳过本次修改 → 等用户确认；禁止边存疑边改代码。",
+    "- `database_change`：需改表结构/数据",
+    "- `repro_unclear` / `info_insufficient`：复现不清或信息不足（含缺项目路径）",
+    "- `other`：其它需拍板项",
+    "- 铁律：阻塞性存疑 → pending_confirm → 跳过修改 → 等确认。",
     "",
     "【重现步骤 / 详情】",
     summary.steps || "（无文字步骤）",

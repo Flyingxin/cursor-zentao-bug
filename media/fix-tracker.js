@@ -14,6 +14,8 @@
       priority: "all",
       status: "unclosed",
       role: "frontend",
+      frontendPath: "",
+      backendPath: "",
     },
     vscode.getState() || {},
   );
@@ -64,6 +66,11 @@
     assigneeSelect: $("assigneeSelect"),
     prioritySelect: $("prioritySelect"),
     roleSelect: $("roleSelect"),
+    fullstackPaths: $("fullstackPaths"),
+    frontendPath: $("frontendPath"),
+    backendPath: $("backendPath"),
+    btnPickFrontend: $("btnPickFrontend"),
+    btnPickBackend: $("btnPickBackend"),
     btnLoadBugs: $("btnLoadBugs"),
     btnLoadProducts: $("btnLoadProducts"),
     bugSearch: $("bugSearch"),
@@ -479,14 +486,53 @@
     requestBugs();
   });
 
+  function syncFullstackPathsUi(requirePaths) {
+    const isFullstack = (els.roleSelect?.value || state.role) === "fullstack";
+    if (els.fullstackPaths) {
+      els.fullstackPaths.classList.toggle("hidden", !isFullstack);
+      els.fullstackPaths.classList.toggle("highlight", !!requirePaths && isFullstack);
+    }
+    if (els.frontendPath && state.frontendPath != null) {
+      els.frontendPath.value = state.frontendPath || "";
+    }
+    if (els.backendPath && state.backendPath != null) {
+      els.backendPath.value = state.backendPath || "";
+    }
+  }
+
+  function saveProjectPaths() {
+    state.frontendPath = (els.frontendPath?.value || "").trim();
+    state.backendPath = (els.backendPath?.value || "").trim();
+    vscode.setState(state);
+    post("setProjectPaths", {
+      frontendPath: state.frontendPath,
+      backendPath: state.backendPath,
+    });
+  }
+
   if (els.roleSelect) {
     els.roleSelect.value = state.role || "frontend";
+    syncFullstackPathsUi(false);
     els.roleSelect.addEventListener("change", () => {
       state.role = els.roleSelect.value || "frontend";
       vscode.setState(state);
+      syncFullstackPathsUi(false);
       post("setDevRole", { role: state.role });
     });
   }
+
+  if (els.frontendPath) {
+    els.frontendPath.value = state.frontendPath || "";
+    els.frontendPath.addEventListener("change", saveProjectPaths);
+    els.frontendPath.addEventListener("blur", saveProjectPaths);
+  }
+  if (els.backendPath) {
+    els.backendPath.value = state.backendPath || "";
+    els.backendPath.addEventListener("change", saveProjectPaths);
+    els.backendPath.addEventListener("blur", saveProjectPaths);
+  }
+  els.btnPickFrontend?.addEventListener("click", () => post("pickFrontendPath"));
+  els.btnPickBackend?.addEventListener("click", () => post("pickBackendPath"));
 
   els.bugSearch.addEventListener("input", renderBugs);
 
@@ -544,8 +590,11 @@
         if (msg.role && els.roleSelect) {
           state.role = msg.role;
           els.roleSelect.value = msg.role;
-          vscode.setState(state);
         }
+        if (msg.frontendPath != null) state.frontendPath = msg.frontendPath;
+        if (msg.backendPath != null) state.backendPath = msg.backendPath;
+        vscode.setState(state);
+        syncFullstackPathsUi(false);
       } else {
         selfName = "";
         selfAccount = "";
@@ -554,7 +603,16 @@
     if (msg.type === "roleState" && els.roleSelect) {
       state.role = msg.role || state.role || "frontend";
       els.roleSelect.value = state.role;
+      if (msg.frontendPath != null) state.frontendPath = msg.frontendPath;
+      if (msg.backendPath != null) state.backendPath = msg.backendPath;
       vscode.setState(state);
+      syncFullstackPathsUi(!!msg.requirePaths);
+    }
+    if (msg.type === "projectPaths") {
+      if (msg.frontendPath != null) state.frontendPath = msg.frontendPath;
+      if (msg.backendPath != null) state.backendPath = msg.backendPath;
+      vscode.setState(state);
+      syncFullstackPathsUi(false);
     }
     if (msg.type === "setProducts") {
       products = msg.products || [];

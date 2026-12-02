@@ -73,7 +73,29 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
       baseUrl: this.session.baseUrl,
       role: this.session.devRole,
       roleLabel: this.session.devRoleLabel,
+      frontendPath: this.session.frontendPath,
+      backendPath: this.session.backendPath,
     });
+  }
+
+  private async postProjectPaths(): Promise<void> {
+    if (!this.view) return;
+    await this.view.webview.postMessage({
+      type: "projectPaths",
+      frontendPath: this.session.frontendPath,
+      backendPath: this.session.backendPath,
+    });
+  }
+
+  private async pickFolder(title: string): Promise<string | undefined> {
+    const result = await vscode.window.showOpenDialog({
+      canSelectFiles: false,
+      canSelectFolders: true,
+      canSelectMany: false,
+      openLabel: "选择",
+      title,
+    });
+    return result?.[0]?.fsPath;
   }
 
   private postLogData(): void {
@@ -204,7 +226,33 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
             type: "roleState",
             role,
             roleLabel: this.session.devRoleLabel,
+            frontendPath: this.session.frontendPath,
+            backendPath: this.session.backendPath,
           });
+        }
+        break;
+      }
+      case "setProjectPaths": {
+        await this.session.setProjectPaths({
+          frontendPath: String(message.frontendPath ?? ""),
+          backendPath: String(message.backendPath ?? ""),
+        });
+        await this.postProjectPaths();
+        break;
+      }
+      case "pickFrontendPath": {
+        const path = await this.pickFolder("选择前端项目目录");
+        if (path) {
+          await this.session.setProjectPaths({ frontendPath: path });
+          await this.postProjectPaths();
+        }
+        break;
+      }
+      case "pickBackendPath": {
+        const path = await this.pickFolder("选择后端项目目录");
+        if (path) {
+          await this.session.setProjectPaths({ backendPath: path });
+          await this.postProjectPaths();
         }
         break;
       }
@@ -212,10 +260,28 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
         const bugId = String(message.bugId ?? "");
         const productName =
           String(message.productName ?? "") || this.selectedProductName;
+        const role = String(message.role ?? "") || this.session.devRole;
+        await this.session.setDevRole(role);
+        if (role === "fullstack" && !this.session.hasFullstackPaths()) {
+          void vscode.window.showWarningMessage(
+            "全栈角色需先填写前端与后端项目路径，才能复制提示词并一并修改。",
+          );
+          if (this.view) {
+            await this.view.webview.postMessage({
+              type: "roleState",
+              role: this.session.devRole,
+              roleLabel: this.session.devRoleLabel,
+              frontendPath: this.session.frontendPath,
+              backendPath: this.session.backendPath,
+              requirePaths: true,
+            });
+          }
+          break;
+        }
         const { prompt, summary } = await this.session.buildBugFixPrompt(
           bugId,
           productName,
-          String(message.role ?? ""),
+          role,
         );
         await vscode.env.clipboard.writeText(prompt);
         const pick = await vscode.window.showInformationMessage(
@@ -466,6 +532,21 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
             <option value="fullstack">全栈</option>
           </select>
         </label>
+      </div>
+      <div id="fullstackPaths" class="fullstack-paths hidden">
+        <div class="hint">全栈需填写前后端项目路径后，才能复制提示词并联动修改。</div>
+        <div class="path-row">
+          <label>前端路径
+            <input id="frontendPath" placeholder="例如 D:\\projects\\web-app" />
+          </label>
+          <button class="btn-sm" id="btnPickFrontend" type="button">选择</button>
+        </div>
+        <div class="path-row">
+          <label>后端路径
+            <input id="backendPath" placeholder="例如 D:\\projects\\api-server" />
+          </label>
+          <button class="btn-sm" id="btnPickBackend" type="button">选择</button>
+        </div>
       </div>
       <input class="search" id="bugSearch" placeholder="搜索 Bug 号 / 标题 / 指派人" />
       <div class="hint" id="bugsMeta"></div>
