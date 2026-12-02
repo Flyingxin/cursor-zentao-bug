@@ -1,17 +1,18 @@
-# 修复跟进日志（文件桥）
+# 修复跟进日志（文件桥 · 本机全局）
 
-侧边栏「修复跟进」只读工作区日志文件；AI 写入后扩展自动刷新，无需与扩展 IPC 直连。
+侧边栏监听**本机全局**日志文件；AI 写入后自动刷新。数据不跟项目走、不进 Git，任意工作区打开扩展都能看到同一份离线统计。
 
 ## 数据文件位置
 
-- **通用相对路径（跨人安装都正确）**：当前工作区根目录下的 `.cursor/zentao-fix-log.json`
-- **字段/枚举 schema**：工作区或扩展内的 `.cursor/zentao-fix-log.schema.json`（以能读到的为准）
-- 不要写死盘符/用户目录；换机器只要打开对应工作区即可
-- 提示词中若附带「本机绝对路径」，仅用于定位当前工作区日志文件
+- **不要**再写到项目根目录的 `.cursor/zentao-fix-log.json`
+- 写入提示词中给出的 **本机绝对路径**（扩展 `globalStorage` 下的 `zentao-fix-log.json`）
+- Windows 上路径形态类似：  
+  `%APPDATA%\Cursor\User\globalStorage\<publisher>.<extension-id>\zentao-fix-log.json`
+- **字段 schema**：扩展安装目录内 `.cursor/zentao-fix-log.schema.json`（只读对照，非数据文件）
 
 ## 写入规则
 
-- 文件不存在时创建：`{ "version": 1, "bugs": [] }`，之后**只追加**，勿清空他人记录
+- 文件不存在时创建：`{ "version": 1, "bugs": [] }`，之后**只追加**
 - `bugs[].id` = `{产品名}#{bugId}`（**产品名优先用名称**，不要只用数字 ID）
 - 时间线字段见 schema：`id, at, by, kind, category, title, detail, status`，可选 `relatedEntryId`
 - `kind`：`pending_confirm` | `user_confirm` | `fix_success` | `note`

@@ -51,16 +51,22 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
       }
     });
 
-    void this.bootstrap();
+    // 不在此处 bootstrap：html 刚注入时 JS 尚未监听 message，推送会丢。
+    // 等 webview post("ready") 后再推送。
   }
 
   refresh(): void {
-    void this.store.reload().then(() => this.postLogData());
+    void this.store.ensureLoaded().then(() => this.postLogData());
   }
 
   private async bootstrap(): Promise<void> {
+    // 先保证全局日志已读入，再推给 webview（不要等禅道登录）
+    await this.store.ensureLoaded();
+    this.postLogData();
+
     const restored = await this.session.tryRestore();
     await this.postAuthState();
+    // 登录恢复后日志可能未变，再推一次以免 ready 竞态丢包
     this.postLogData();
     if (restored) {
       await this.pushProducts();
@@ -389,7 +395,7 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
           roleLabel: this.session.devRoleLabel,
           frontendPath: this.session.frontendPath,
           backendPath: this.session.backendPath,
-          workspaceRoot: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+          fixLogAbsolutePath: this.store.logAbsolutePath,
           extensionRoot: this.extensionUri.fsPath,
         });
         await vscode.env.clipboard.writeText(prompt);
@@ -698,7 +704,7 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
     </div>
 
     <input class="search" id="search" placeholder="搜索产品 / Bug 号 / 标题" />
-    <div class="empty" id="empty">暂无记录。AI 存疑时会写入 .cursor/zentao-fix-log.json。有记录后按「产品 → Bug」树状展开查看。</div>
+    <div class="empty" id="empty">暂无记录。AI 存疑会写入本机全局日志（扩展 globalStorage）；任意项目可共享。有记录后按「产品 → Bug」树状展开查看。</div>
     <div id="list"></div>
   </section>
 

@@ -321,8 +321,8 @@ export type FixPromptOptions = {
   roleLabel?: string;
   frontendPath?: string;
   backendPath?: string;
-  /** 当前工作区根目录绝对路径；用于提示本机日志数据文件位置 */
-  workspaceRoot?: string;
+  /** 扩展 globalStorage 下修复跟进 JSON 的本机绝对路径 */
+  fixLogAbsolutePath?: string;
   /** 扩展安装根目录绝对路径；用于拼出 rules/*.md 本机路径 */
   extensionRoot?: string;
 };
@@ -351,7 +351,7 @@ export function formatProductLabel(
 export function buildCommonFixPromptSection(options: FixPromptOptions): string {
   return buildRulesPathSection({
     extensionRoot: options.extensionRoot,
-    workspaceRoot: options.workspaceRoot,
+    fixLogAbsolutePath: options.fixLogAbsolutePath,
     role: options.role,
     roleLabel: options.roleLabel,
     frontendPath: options.frontendPath,

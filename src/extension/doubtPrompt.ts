@@ -8,7 +8,7 @@ export function buildDoubtPrompt(input: {
   roleLabel: string;
   frontendPath?: string;
   backendPath?: string;
-  workspaceRoot?: string;
+  fixLogAbsolutePath?: string;
   extensionRoot?: string;
 }): string {
   const {
@@ -18,7 +18,7 @@ export function buildDoubtPrompt(input: {
     roleLabel,
     frontendPath = "",
     backendPath = "",
-    workspaceRoot,
+    fixLogAbsolutePath,
     extensionRoot,
   } = input;
   const categoryLabel =
@@ -31,7 +31,7 @@ export function buildDoubtPrompt(input: {
     "请继续处理下面这条禅道 Bug 的【存疑】项（先按序阅读规范文件与日志结论，不要无视存疑直接大改）。",
     buildRulesPathSection({
       extensionRoot,
-      workspaceRoot,
+      fixLogAbsolutePath,
       role,
       roleLabel,
       frontendPath,

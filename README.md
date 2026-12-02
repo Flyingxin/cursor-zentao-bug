@@ -1,6 +1,6 @@
 # 禅道 Bug 修复跟进（Cursor / VS Code 扩展）
 
-侧边栏登录禅道、筛选产品/人员/优先级、以卡片查看 Bug，并一键复制含详情与图片 URL 的修复提示词。存疑通过 `.cursor/zentao-fix-log.json` 时间线跟踪。
+侧边栏登录禅道、筛选产品/人员/优先级、以卡片查看 Bug，并一键复制含详情与图片 URL 的修复提示词。存疑写入本机扩展 globalStorage（跨项目离线统计，不进 Git）。
 
 **明确不做**：在禅道点解决 / 关闭 Bug；不提供 MCP Server。
 
@@ -9,7 +9,7 @@
 活动栏 **禅道 Bug**：登录禅道 → 筛产品/状态/人员/优先级 → Bug 卡片（展开详情 / 复制提示词）；内含「修复跟进」日志 Tab。
 
 - 账号密码仅存本机 `SecretStorage`，不会写入提示词。
-- 工作区日志：`.cursor/zentao-fix-log.json`（AI 与侧边栏共用；**凡存疑必须写入**）。
+- 全局日志：扩展 `globalStorage/zentao-fix-log.json`（AI 与侧边栏共用；**凡存疑必须写入提示词中的绝对路径**）。
 
 ## 安装 / 更新
 

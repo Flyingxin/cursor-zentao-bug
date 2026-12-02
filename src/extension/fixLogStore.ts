@@ -2,7 +2,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
-import { FIX_LOG_RELATIVE_POSIX } from "./fixLogSpec.js";
+import { FIX_LOG_FILE_NAME } from "./fixLogSpec.js";
 import type {
   BugFixRecord,
   EntryStatus,
@@ -12,11 +12,6 @@ import type {
   TimelineEntry,
   TimelineKind,
 } from "./types.js";
-
-/** 本机路径分隔符写法；提示词请用 FIX_LOG_RELATIVE_POSIX。 */
-export const LOG_RELATIVE_PATH = path.join(
-  ...FIX_LOG_RELATIVE_POSIX.split("/"),
-);
 
 function emptyStore(): FixLogStoreFile {
   return { version: 1, bugs: [] };
@@ -30,25 +25,49 @@ function bugKey(product: string, bugId: string): string {
   return `${product.trim()}#${String(bugId).trim()}`;
 }
 
+/**
+ * 修复跟进数据：存扩展 globalStorage（本机离线、跨项目共享），不写工作区。
+ */
 export class FixLogStore {
   private readonly onDidChangeEmitter = new vscode.EventEmitter<FixLogStoreFile>();
   readonly onDidChange = this.onDidChangeEmitter.event;
 
   private cache: FixLogStoreFile = emptyStore();
   private watcher: vscode.FileSystemWatcher | undefined;
-  private workspaceFolder: vscode.WorkspaceFolder | undefined;
+  private initPromise: Promise<void> | undefined;
+
+  constructor(private readonly context: vscode.ExtensionContext) {}
 
   get data(): FixLogStoreFile {
     return this.cache;
   }
 
-  get logUri(): vscode.Uri | undefined {
-    if (!this.workspaceFolder) return undefined;
-    return vscode.Uri.file(path.join(this.workspaceFolder.uri.fsPath, LOG_RELATIVE_PATH));
+  /** 始终指向 globalStorage 下的数据文件。 */
+  get logUri(): vscode.Uri {
+    return vscode.Uri.joinPath(this.context.globalStorageUri, FIX_LOG_FILE_NAME);
   }
 
+  get logAbsolutePath(): string {
+    return this.logUri.fsPath;
+  }
+
+  /** 确保已从全局文件加载完成（可重复调用）。 */
   async init(): Promise<void> {
-    this.workspaceFolder = vscode.workspace.workspaceFolders?.[0];
+    if (!this.initPromise) {
+      this.initPromise = this.doInit();
+    }
+    await this.initPromise;
+  }
+
+  /** 侧边栏打开时调用：等待 init，并再读一次磁盘，避免竞态拿到空缓存。 */
+  async ensureLoaded(): Promise<FixLogStoreFile> {
+    await this.init();
+    return this.reload();
+  }
+
+  private async doInit(): Promise<void> {
+    await fs.mkdir(this.context.globalStorageUri.fsPath, { recursive: true });
+    await this.migrateFromWorkspaceIfNeeded();
     await this.reload();
     this.setupWatcher();
   }
@@ -60,11 +79,9 @@ export class FixLogStore {
 
   private setupWatcher(): void {
     this.watcher?.dispose();
-    if (!this.workspaceFolder) return;
-
     const pattern = new vscode.RelativePattern(
-      this.workspaceFolder,
-      LOG_RELATIVE_PATH.replace(/\\/g, "/"),
+      this.context.globalStorageUri,
+      FIX_LOG_FILE_NAME,
     );
     this.watcher = vscode.workspace.createFileSystemWatcher(pattern);
     const refresh = () => {
@@ -72,21 +89,70 @@ export class FixLogStore {
     };
     this.watcher.onDidChange(refresh);
     this.watcher.onDidCreate(refresh);
+    // Windows 上保存文件可能误报 delete；以磁盘为准，勿直接清空缓存
     this.watcher.onDidDelete(() => {
-      this.cache = emptyStore();
-      this.onDidChangeEmitter.fire(this.cache);
+      void this.reload();
     });
   }
 
-  async reload(): Promise<FixLogStoreFile> {
-    this.workspaceFolder = vscode.workspace.workspaceFolders?.[0];
-    const uri = this.logUri;
-    if (!uri) {
-      this.cache = emptyStore();
-      this.onDidChangeEmitter.fire(this.cache);
-      return this.cache;
+  /**
+   * 把当前工作区遗留的 `.cursor/zentao-fix-log.json` 合并进全局库（不删旧文件）。
+   * - 全局为空：整份迁入
+   * - 全局已有：按 bug.id 补缺，不覆盖已有条目
+   */
+  private async migrateFromWorkspaceIfNeeded(): Promise<void> {
+    const folder = vscode.workspace.workspaceFolders?.[0];
+    if (!folder) return;
+    const legacy = path.join(
+      folder.uri.fsPath,
+      ".cursor",
+      "zentao-fix-log.json",
+    );
+
+    let legacyStore: FixLogStoreFile | undefined;
+    try {
+      const raw = await fs.readFile(legacy, "utf8");
+      const parsed = JSON.parse(raw) as FixLogStoreFile;
+      if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.bugs)) return;
+      if (parsed.bugs.length === 0) return;
+      legacyStore = parsed;
+    } catch {
+      return;
     }
 
+    const globalPath = this.logAbsolutePath;
+    let globalStore: FixLogStoreFile = emptyStore();
+    try {
+      const existing = await fs.readFile(globalPath, "utf8");
+      const parsed = JSON.parse(existing) as FixLogStoreFile;
+      if (parsed?.version === 1 && Array.isArray(parsed.bugs)) {
+        globalStore = parsed;
+      }
+    } catch {
+      // 全局尚无文件
+    }
+
+    const existingIds = new Set(globalStore.bugs.map((b) => b.id));
+    const toAdd = legacyStore.bugs.filter((b) => b.id && !existingIds.has(b.id));
+    if (toAdd.length === 0) return;
+
+    const merged: FixLogStoreFile = {
+      version: 1,
+      bugs: [...globalStore.bugs, ...toAdd],
+    };
+    await fs.mkdir(path.dirname(globalPath), { recursive: true });
+    await fs.writeFile(
+      globalPath,
+      `${JSON.stringify(merged, null, 2)}\n`,
+      "utf8",
+    );
+    void vscode.window.showInformationMessage(
+      `已将工作区旧修复跟进日志合并到本机全局存储（新增 ${toAdd.length} 条 Bug，合计 ${merged.bugs.length} 条）。`,
+    );
+  }
+
+  async reload(): Promise<FixLogStoreFile> {
+    const uri = this.logUri;
     try {
       const raw = await fs.readFile(uri.fsPath, "utf8");
       const parsed = JSON.parse(raw) as FixLogStoreFile;
@@ -105,10 +171,6 @@ export class FixLogStore {
 
   private async persist(): Promise<void> {
     const uri = this.logUri;
-    if (!uri) {
-      throw new Error("未打开工作区，无法写入修复跟进日志");
-    }
-
     const dir = path.dirname(uri.fsPath);
     await fs.mkdir(dir, { recursive: true });
     const text = `${JSON.stringify(this.cache, null, 2)}\n`;
@@ -244,10 +306,6 @@ export class FixLogStore {
 
   async openLogFile(): Promise<void> {
     const uri = this.logUri;
-    if (!uri) {
-      void vscode.window.showWarningMessage("请先打开一个工作区文件夹");
-      return;
-    }
     if (this.cache.bugs.length === 0) {
       await this.persist();
     }

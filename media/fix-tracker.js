@@ -143,6 +143,8 @@
     });
     els.panelBugs.classList.toggle("active", tab === "bugs");
     els.panelLog.classList.toggle("active", tab === "log");
+    // 切到修复跟进时重绘，避免 ready 前推送丢失后界面一直空
+    if (tab === "log") renderLog();
   }
 
   function renderProducts() {

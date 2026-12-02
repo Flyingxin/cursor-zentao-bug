@@ -1,3 +1,4 @@
+import * as path from "node:path";
 import * as vscode from "vscode";
 import {
   ZenTaoClient,
@@ -8,6 +9,7 @@ import {
   type BugSummary,
   type FixPromptOptions,
 } from "./zentao-client.js";
+import { FIX_LOG_FILE_NAME } from "./fixLogSpec.js";
 import {
   DEV_ROLE_LABELS,
   isDevRole,
@@ -347,7 +349,10 @@ export class ZenTaoSession {
       roleLabel: this.devRoleLabel,
       frontendPath: this.frontendPath,
       backendPath: this.backendPath,
-      workspaceRoot: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+      fixLogAbsolutePath: path.join(
+        this.context.globalStorageUri.fsPath,
+        FIX_LOG_FILE_NAME,
+      ),
       extensionRoot: this.context.extensionUri.fsPath,
     };
   }

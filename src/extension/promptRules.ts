@@ -1,8 +1,5 @@
 import * as path from "node:path";
-import {
-  FIX_LOG_RELATIVE_POSIX,
-  resolveFixLogAbsolutePath,
-} from "./fixLogSpec.js";
+import { FIX_LOG_FILE_NAME } from "./fixLogSpec.js";
 
 /** 相对扩展安装根目录；复制提示词时拼成本机绝对路径，按此顺序阅读。 */
 export const PROMPT_RULE_FILES = [
@@ -24,12 +21,12 @@ export function resolveRuleFileAbsolutePath(
 }
 
 /**
- * 浓缩提示词头部：只列规范文件本机绝对路径（扩展安装根 + 相对路径），
- * 另附工作区修复跟进数据文件路径与当前角色/项目路径。
+ * 浓缩提示词头部：规范文件绝对路径 + 本机全局修复跟进数据文件路径。
  */
 export function buildRulesPathSection(options: {
   extensionRoot?: string;
-  workspaceRoot?: string;
+  /** 扩展 globalStorage 下 zentao-fix-log.json 的本机绝对路径 */
+  fixLogAbsolutePath?: string;
   role?: string;
   roleLabel?: string;
   frontendPath?: string;
@@ -57,11 +54,13 @@ export function buildRulesPathSection(options: {
     });
   }
 
-  const logAbs = resolveFixLogAbsolutePath(options.workspaceRoot);
+  const logAbs = options.fixLogAbsolutePath?.trim();
   lines.push(
     "",
     `- 当前开发角色：${roleLabel}${role ? `（${role}）` : ""}。`,
-    `- 本工作区修复跟进**数据**文件：\`${logAbs || `工作区根/${FIX_LOG_RELATIVE_POSIX}`}\`（相对路径始终为 \`${FIX_LOG_RELATIVE_POSIX}\`）。`,
+    logAbs
+      ? `- 修复跟进**数据**文件（本机全局、跨项目共享，不在仓库内）：\`${logAbs}\``
+      : `- 修复跟进**数据**文件：扩展 globalStorage 下的 \`${FIX_LOG_FILE_NAME}\`（请以侧边栏重新复制提示词获取绝对路径）。`,
   );
 
   if (role === "fullstack") {

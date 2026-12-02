@@ -1,40 +1,43 @@
 import * as path from "node:path";
 
-/** 相对工作区根目录；提示词与跨机安装一律用正斜杠写法。 */
-export const FIX_LOG_RELATIVE_POSIX = ".cursor/zentao-fix-log.json";
+/** 全局存储目录下的修复跟进数据文件名（不跟项目走，本机离线统计）。 */
+export const FIX_LOG_FILE_NAME = "zentao-fix-log.json";
 
-/** 字段与枚举以 schema 为准，提示词只作指针，避免重复贴长示例。 */
+/** 扩展包内 schema，供字段/枚举对照（非数据文件）。 */
 export const FIX_LOG_SCHEMA_RELATIVE_POSIX =
   ".cursor/zentao-fix-log.schema.json";
 
 export function resolveFixLogAbsolutePath(
-  workspaceRoot?: string,
+  globalStorageRoot?: string,
 ): string | undefined {
-  const root = workspaceRoot?.trim();
+  const root = globalStorageRoot?.trim();
   if (!root) return undefined;
-  return path.join(root, ...FIX_LOG_RELATIVE_POSIX.split("/"));
+  return path.join(root, FIX_LOG_FILE_NAME);
 }
 
 /**
- * 嵌入 AI 提示词：文件桥位置 + 写入铁律（指针化，细节见 schema）。
+ * 嵌入说明用（若仍被引用）：数据在扩展 globalStorage，跨项目共享。
  */
 export function buildFixLogSpecSection(options?: {
-  workspaceRoot?: string;
+  fixLogAbsolutePath?: string;
+  extensionRoot?: string;
 }): string {
-  const abs = resolveFixLogAbsolutePath(options?.workspaceRoot);
+  const abs = options?.fixLogAbsolutePath?.trim();
+  const schemaAbs = options?.extensionRoot?.trim()
+    ? path.join(
+        options.extensionRoot.trim(),
+        ...FIX_LOG_SCHEMA_RELATIVE_POSIX.split("/"),
+      )
+    : undefined;
   const lines: string[] = [
-    "【修复跟进日志（文件桥）】",
-    `- 通用相对路径（跨人安装都正确）：工作区根下 \`${FIX_LOG_RELATIVE_POSIX}\`；勿写死盘符/用户目录。`,
-    `- 字段/枚举以同目录 \`${FIX_LOG_SCHEMA_RELATIVE_POSIX}\` 为准；不存在则先建 \`{ "version": 1, "bugs": [] }\`，之后只追加。`,
+    "【修复跟进日志（文件桥 · 本机全局）】",
+    `- 数据文件不在项目目录；写入提示词给出的**本机绝对路径**（扩展 globalStorage 下的 \`${FIX_LOG_FILE_NAME}\`）。`,
+    "- 任意工作区打开均可读写同一份离线统计；不进 Git、不随项目走。",
+    "- 文件不存在时先建 `{ \"version\": 1, \"bugs\": [] }`，之后只追加。",
     "- `bugs[].id` = `{产品名}#{bugId}`（产品名优先用名称，不要只用数字 ID）。",
-    "- 存疑：`pending_confirm` + `status=waiting`；确认/成功再追加对应 kind；侧边栏监听此文件自动刷新。",
+    "- 存疑：`pending_confirm` + `status=waiting`；确认/成功再追加对应 kind。",
   ];
-
-  if (abs) {
-    lines.push(`- 本机绝对路径（仅定位）：\`${abs}\``);
-  } else {
-    lines.push("- 本机绝对路径：未打开工作区时请先打开项目根目录。");
-  }
-
+  if (abs) lines.push(`- 本机数据文件绝对路径：\`${abs}\``);
+  if (schemaAbs) lines.push(`- 字段 schema（扩展内）：\`${schemaAbs}\``);
   return lines.join("\n");
 }
