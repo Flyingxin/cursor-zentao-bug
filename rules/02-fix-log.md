@@ -16,6 +16,7 @@
 - `bugs[].id` = `{产品名}#{bugId}`（**产品名优先用名称**，不要只用数字 ID）
 - 时间线字段见 schema：`id, at, by, kind, category, title, detail, status`，可选 `relatedEntryId`
 - `kind`：`pending_confirm` | `user_confirm` | `fix_success` | `note`
-- 存疑：`kind=pending_confirm`，`status=waiting`
+- 存疑：`kind=pending_confirm`，`status=waiting`；**`detail` 必填存疑理由**（现象、为何卡住、等用户确认什么）
 - 用户确认：原 pending → `confirmed`，并追加 `user_confirm`
-- 修复成功：追加 `fix_success`（`status=fixed`）
+- **修复成功（必记，便于追溯）**：无论是否经过存疑，AI/用户修好后都必须追加 `fix_success`（`status=fixed`）；**`detail` 必填修复理由**（根因、改了哪些端/文件要点、为何这样改）。禁止只改代码不写日志。
+- 侧边栏「修复跟进」可按 **存疑 / 完成** 筛选：存疑 = 仍有 `waiting` 的 `pending_confirm`；完成 = 已有 `fix_success` 且无等待中存疑。

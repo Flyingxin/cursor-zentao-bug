@@ -211,6 +211,17 @@ export class FixLogStore {
     status?: EntryStatus;
     relatedEntryId?: string;
   }): Promise<TimelineEntry> {
+    const detail = input.detail.trim();
+    if (
+      (input.kind === "pending_confirm" || input.kind === "fix_success") &&
+      !detail
+    ) {
+      throw new Error(
+        input.kind === "pending_confirm"
+          ? "存疑理由不能为空"
+          : "修复理由不能为空",
+      );
+    }
     const bug = this.ensureBug(input.product, input.bugId, input.bugTitle ?? "");
     const entry: TimelineEntry = {
       id: randomUUID(),
@@ -219,8 +230,14 @@ export class FixLogStore {
       kind: input.kind,
       category: input.category,
       title: input.title.trim(),
-      detail: input.detail.trim(),
-      status: input.status ?? (input.kind === "pending_confirm" ? "waiting" : "confirmed"),
+      detail,
+      status:
+        input.status ??
+        (input.kind === "pending_confirm"
+          ? "waiting"
+          : input.kind === "fix_success"
+            ? "fixed"
+            : "confirmed"),
       relatedEntryId: input.relatedEntryId,
     };
     bug.timeline.push(entry);
@@ -279,6 +296,11 @@ export class FixLogStore {
     const bug = this.cache.bugs.find((b) => b.id === bugRecordId);
     if (!bug) throw new Error("未找到 Bug 记录");
 
+    const reason = summary.trim();
+    if (!reason) {
+      throw new Error("修复理由不能为空");
+    }
+
     if (entryId) {
       const target = bug.timeline.find((e) => e.id === entryId);
       if (target) target.status = "fixed";
@@ -296,7 +318,7 @@ export class FixLogStore {
       kind: "fix_success",
       category: related?.category ?? "other",
       title: related ? `修复成功：${related.title}` : "修复成功",
-      detail: summary.trim() || "用户确认思路后已修复成功",
+      detail: reason,
       status: "fixed",
       relatedEntryId: entryId,
     });

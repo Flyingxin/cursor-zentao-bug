@@ -588,6 +588,57 @@ button.btn-sm {
   border-color: color-mix(in srgb, var(--wait) 45%, transparent);
 }
 
+.badge.done {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 45%, transparent);
+}
+
+.log-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  min-width: 0;
+}
+
+.log-filter-chip {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.log-filter-chip:hover {
+  color: var(--vscode-foreground);
+}
+
+.log-filter-chip.active {
+  background: color-mix(in srgb, var(--vscode-button-background) 88%, transparent);
+  color: var(--vscode-button-foreground);
+  border-color: transparent;
+  font-weight: 600;
+}
+
+.log-filter-meta {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.entry-reason-label {
+  font-size: 11px;
+  color: var(--muted);
+  margin: 2px 0 2px;
+}
+
 .bug-title {
   font-weight: 600;
   line-height: 1.35;

@@ -9,6 +9,8 @@
       productOpen: {},
       /** 筛选区是否展开 */
       filtersOpen: true,
+      /** 修复跟进：all | doubt | done */
+      logFilter: "all",
       showForm: false,
       tab: "bugs",
       productId: "all",
@@ -87,6 +89,8 @@
     search: $("search"),
     list: $("list"),
     empty: $("empty"),
+    logFilterMeta: $("logFilterMeta"),
+    logFilterChips: [...document.querySelectorAll("[data-log-filter]")],
     formPanel: $("formPanel"),
     btnAdd: $("btnAdd"),
     btnRefresh: $("btnRefresh"),
@@ -418,9 +422,42 @@
     ).length;
   }
 
+  function hasFixSuccess(bug) {
+    return (bug.timeline || []).some((e) => e.kind === "fix_success");
+  }
+
+  /** @returns {"doubt"|"done"|"other"} */
+  function bugTrackStatus(bug) {
+    if (waitingCount(bug) > 0) return "doubt";
+    if (hasFixSuccess(bug)) return "done";
+    return "other";
+  }
+
+  function matchesLogFilter(bug) {
+    const filter = state.logFilter || "all";
+    if (filter === "all") return true;
+    if (filter === "doubt") return bugTrackStatus(bug) === "doubt";
+    if (filter === "done") return bugTrackStatus(bug) === "done";
+    return true;
+  }
+
   function matchesSearch(bug, q) {
     if (!q) return true;
     return `${bug.product} ${bug.bugId} ${bug.bugTitle}`.toLowerCase().includes(q);
+  }
+
+  function syncLogFilterChips() {
+    const current = state.logFilter || "all";
+    (els.logFilterChips || []).forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.logFilter === current);
+    });
+  }
+
+  function setLogFilter(filter) {
+    state.logFilter = filter === "doubt" || filter === "done" ? filter : "all";
+    saveState();
+    syncLogFilterChips();
+    renderLog();
   }
 
   function productLabel(bug) {
@@ -466,6 +503,13 @@
   function renderLogBugNode(bug) {
     const open = state.openBugId === bug.id;
     const wait = waitingCount(bug);
+    const track = bugTrackStatus(bug);
+    const statusBadge =
+      track === "doubt"
+        ? `<span class="badge wait">存疑${wait ? ` · ${wait}` : ""}</span>`
+        : track === "done"
+          ? `<span class="badge done">完成</span>`
+          : "";
     const root = document.createElement("article");
     root.className = `bug tree-bug${open ? " open" : ""}`;
 
@@ -477,7 +521,7 @@
         <div class="tree-main">
           <div class="bug-meta">
             <span class="badge">Bug #${escapeHtml(String(bug.bugId))}</span>
-            ${wait ? `<span class="badge wait">${wait} 项待确认</span>` : ""}
+            ${statusBadge}
           </div>
           <div class="bug-title">${escapeHtml(bug.bugTitle || "（无标题）")}</div>
           <div class="bug-sub">更新于 ${formatTime(bug.updatedAt)}</div>
@@ -506,11 +550,35 @@
   }
 
   function renderLog() {
+    syncLogFilterChips();
     const q = (els.search.value || "").trim().toLowerCase();
-    const items = (logStore.bugs || []).filter((b) => matchesSearch(b, q));
+    const allBugs = logStore.bugs || [];
+    const searched = allBugs.filter((b) => matchesSearch(b, q));
+    const items = searched.filter((b) => matchesLogFilter(b));
+    const doubtCount = searched.filter((b) => bugTrackStatus(b) === "doubt").length;
+    const doneCount = searched.filter((b) => bugTrackStatus(b) === "done").length;
+    if (els.logFilterMeta) {
+      els.logFilterMeta.textContent = `显示 ${items.length} · 存疑 ${doubtCount} · 完成 ${doneCount}`;
+    }
     els.list.innerHTML = "";
-    els.empty.style.display = items.length ? "none" : "block";
-    if (!items.length) return;
+    const filter = state.logFilter || "all";
+    if (!allBugs.length) {
+      els.empty.textContent =
+        "暂无记录。存疑与修复成功（含理由）都会写入本机全局日志，可按「存疑 / 完成」筛选追溯。";
+      els.empty.style.display = "block";
+      return;
+    }
+    if (!items.length) {
+      els.empty.textContent =
+        filter === "doubt"
+          ? "当前没有存疑中的 Bug。"
+          : filter === "done"
+            ? "当前没有已完成的 Bug。修好后请写入 fix_success（含修复理由）。"
+            : "没有匹配搜索条件的记录。";
+      els.empty.style.display = "block";
+      return;
+    }
+    els.empty.style.display = "none";
 
     const groups = groupBugsByProduct(items);
     const tree = document.createElement("div");
@@ -521,7 +589,14 @@
         (sum, b) => sum + waitingCount(b),
         0,
       );
-      const expanded = isProductExpanded(product, waitTotal, Boolean(q));
+      const doneTotal = bugsInProduct.filter(
+        (b) => bugTrackStatus(b) === "done",
+      ).length;
+      const expanded = isProductExpanded(
+        product,
+        waitTotal,
+        Boolean(q) || filter !== "all",
+      );
 
       const productNode = document.createElement("section");
       productNode.className = `tree-product${expanded ? " open" : ""}`;
@@ -534,7 +609,8 @@
           <div class="bug-meta">
             <span class="badge product">${escapeHtml(product)}</span>
             <span class="badge">${bugsInProduct.length} 个 Bug</span>
-            ${waitTotal ? `<span class="badge wait">${waitTotal} 项待确认</span>` : ""}
+            ${waitTotal ? `<span class="badge wait">存疑 ${waitTotal}</span>` : ""}
+            ${doneTotal ? `<span class="badge done">完成 ${doneTotal}</span>` : ""}
           </div>
         </div>
       `;
@@ -566,6 +642,14 @@
     const cat = labels.category[entry.category] || entry.category;
     const kind = labels.kind[entry.kind] || entry.kind;
     const who = entry.by === "user" ? "用户" : "AI";
+    const reasonLabel =
+      entry.kind === "pending_confirm"
+        ? "存疑理由"
+        : entry.kind === "fix_success"
+          ? "修复理由"
+          : entry.kind === "user_confirm"
+            ? "确认说明"
+            : "详情";
     el.innerHTML = `
       <div class="entry-top">
         <span class="entry-time">${formatTime(entry.at)}</span>
@@ -575,7 +659,8 @@
         <span class="badge">${escapeHtml(entry.status)}</span>
       </div>
       <div class="entry-title">${escapeHtml(entry.title)}</div>
-      <div class="entry-detail">${escapeHtml(entry.detail)}</div>
+      <div class="entry-reason-label">${reasonLabel}</div>
+      <div class="entry-detail">${escapeHtml(entry.detail || "（未填写）")}</div>
     `;
 
     if (entry.kind === "pending_confirm" && entry.status === "waiting") {
@@ -1046,6 +1131,15 @@
   els.btnRefresh.addEventListener("click", () => post("refreshLog"));
   els.btnOpenFile.addEventListener("click", () => post("openLogFile"));
   els.search.addEventListener("input", renderLog);
+  (els.logFilterChips || []).forEach((btn) => {
+    btn.addEventListener("click", () => {
+      setLogFilter(btn.dataset.logFilter || "all");
+    });
+  });
+  if (!["all", "doubt", "done"].includes(state.logFilter)) {
+    state.logFilter = "all";
+  }
+  syncLogFilterChips();
 
   els.fProduct.addEventListener("change", () => {
     fillPendingBugSelect("");
@@ -1067,7 +1161,7 @@
     const title = els.fTitle.value.trim();
     const detail = els.fDetail.value.trim();
     if (!product || !bugId || !title || !detail) {
-      showToast("请选择产品、Bug 号，并填写短标题与原因", "warn");
+      showToast("请选择产品、Bug 号，并填写短标题与存疑理由", "warn");
       return;
     }
     post("addPending", {

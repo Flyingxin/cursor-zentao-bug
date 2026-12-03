@@ -485,7 +485,12 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
             : "info",
         );
         break;
-      case "addPending":
+      case "addPending": {
+        const detail = String(message.detail ?? "").trim();
+        if (!detail) {
+          this.notify("存疑理由不能为空", "warn");
+          return;
+        }
         await this.store.addTimelineEntry({
           product: String(message.product ?? ""),
           bugId: String(message.bugId ?? ""),
@@ -494,11 +499,12 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
           kind: "pending_confirm",
           category: (message.category as IssueCategory) || "other",
           title: String(message.title ?? ""),
-          detail: String(message.detail ?? ""),
+          detail,
           status: "waiting",
         });
         this.notify("已登记待确认项");
         break;
+      }
       case "confirmEntry": {
         const note = await vscode.window.showInputBox({
           title: "确认处理思路",
@@ -517,14 +523,20 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
       case "markFixed": {
         const summary = await vscode.window.showInputBox({
           title: "记录修复成功",
-          prompt: "简述已完成的改动（将写入时间线）",
+          prompt: "必填：修复理由（根因与改动要点，便于「完成」筛选追溯）",
           placeHolder: "例如：补齐 createOrder 入参 userId，前端同步传参",
+          validateInput: (value) =>
+            value.trim() ? undefined : "必须填写修复理由",
         });
         if (summary === undefined) return;
+        if (!summary.trim()) {
+          this.notify("修复理由不能为空", "warn");
+          return;
+        }
         await this.store.markFixed(
           String(message.bugRecordId),
           message.entryId ? String(message.entryId) : undefined,
-          summary,
+          summary.trim(),
           "user",
         );
         this.notify("已记录修复成功");
@@ -756,7 +768,7 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
 
     <div class="form-panel" id="formPanel">
       <h3>登记待确认 / 待完善</h3>
-      <p class="hint" id="pendingFormHint">产品与 Bug 号来自侧边栏已加载列表及修复跟进已有记录；若选项为空，请先在「Bug 列表」加载对应产品。</p>
+      <p class="hint" id="pendingFormHint">产品与 Bug 号来自侧边栏已加载列表及修复跟进已有记录；若选项为空，请先在「Bug 列表」加载对应产品。存疑理由必填。</p>
       <div class="form-grid">
         <label>产品名<select id="fProduct"><option value="">请选择产品</option></select></label>
         <label>Bug 号<select id="fBugId"><option value="">请先选择产品</option></select></label>
@@ -764,7 +776,7 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
         <label>类型<select id="fCategory">${categoryOptions}</select></label>
         <label>记录人<select id="fBy"><option value="user">用户</option><option value="ai">AI</option></select></label>
         <label>短标题<input id="fTitle" placeholder="一句话说明问题" /></label>
-        <label>待完善原因<textarea id="fDetail" placeholder="需要用户确认的原因、影响面、建议方向…"></textarea></label>
+        <label>存疑理由（必填）<textarea id="fDetail" placeholder="需要用户确认的原因、影响面、建议方向…"></textarea></label>
       </div>
       <div class="form-actions">
         <button class="ghost" id="btnCancelForm">取消</button>
@@ -772,8 +784,14 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
       </div>
     </div>
 
+    <div class="log-filter-bar" role="tablist" aria-label="修复跟进状态筛选">
+      <button type="button" class="log-filter-chip active" data-log-filter="all" id="logFilterAll">全部</button>
+      <button type="button" class="log-filter-chip" data-log-filter="doubt" id="logFilterDoubt">存疑</button>
+      <button type="button" class="log-filter-chip" data-log-filter="done" id="logFilterDone">完成</button>
+      <span class="hint log-filter-meta" id="logFilterMeta"></span>
+    </div>
     <input class="search" id="search" placeholder="搜索产品 / Bug 号 / 标题" />
-    <div class="empty" id="empty">暂无记录。AI 存疑会写入本机全局日志（扩展 globalStorage）；任意项目可共享。有记录后按「产品 → Bug」树状展开查看。</div>
+    <div class="empty" id="empty">暂无记录。存疑与修复成功（含理由）都会写入本机全局日志，可按「存疑 / 完成」筛选追溯。</div>
     <div id="list"></div>
   </section>
 
