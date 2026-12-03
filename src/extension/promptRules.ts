@@ -11,6 +11,11 @@ export const PROMPT_RULE_FILES = [
     title: "分析顺序",
   },
   { id: "doubt-rules", relative: "rules/04-doubt-rules.md", title: "存疑规范" },
+  {
+    id: "layer-positioning",
+    relative: "rules/05-layer-positioning.md",
+    title: "两层定位细则",
+  },
 ] as const;
 
 export function resolveRuleFileAbsolutePath(
