@@ -98,7 +98,7 @@ description: >-
 | `info_insufficient` | 缺截图、契约、库表信息等 |
 | `other` | 其它需用户拍板的不确定项 |
 
-`detail` 中写清：**存疑理由**（现象、分层判断、各端改动点、建议顺序、**真正需要人确认**的问题）。空理由禁止写入。禁止把可自验项写成待确认问题。
+写入修复跟进时，`title` 一句话；`pending_confirm` / `note` / `fix_success` 的 `detail` **必须使用** `rules/02-fix-log.md` 的交接卡（现象、判定、落点、根因、改动、待确认）。落点写真实路径与符号。禁止把可自验项写进【待确认】。空 `detail` 禁止写入。
 
 ## 标准流程
 
@@ -116,7 +116,7 @@ description: >-
 - `bugs[].id` = `{产品名}#{bugId}`
 - 时间线字段：`id, at, by(ai|user), kind, category, title, detail, status`（可选 `relatedEntryId`）
 - `kind`：`pending_confirm` | `user_confirm` | `fix_success` | `note`
-- **理由必填**：存疑用 `pending_confirm.detail`；完成用 `fix_success.detail`
+- **detail 必用交接卡**（见 `02-fix-log.md`）：存疑、备注、修复成功同一骨架；`title` 只留一句话
 - 文件不存在时建 `{ "version": 1, "bugs": [] }`，只追加
 
 ## 输出结构（对外回复必须按此顺序）

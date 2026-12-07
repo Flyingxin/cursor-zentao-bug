@@ -35,8 +35,8 @@ export function buildFixLogSpecSection(options?: {
     "- 任意工作区打开均可读写同一份离线统计；不进 Git、不随项目走。",
     "- 文件不存在时先建 `{ \"version\": 1, \"bugs\": [] }`，之后只追加。",
     "- `bugs[].id` = `{产品名}#{bugId}`（产品名优先用名称，不要只用数字 ID）。",
-    "- 存疑：`pending_confirm` + `status=waiting`，`detail` 必填存疑理由。",
-    "- 修复成功：必须追加 `fix_success`（不论是否经过存疑），`detail` 必填修复理由，便于「完成」筛选追溯。",
+    "- 存疑：`pending_confirm` + `status=waiting`；修复成功必须追加 `fix_success`。",
+    "- `detail` 使用交接卡：现象 / 判定(HTTP 与 body.code) / 落点(路径+符号) / 根因 / 改动 / 待确认。",
   ];
   if (abs) lines.push(`- 本机数据文件绝对路径：\`${abs}\``);
   if (schemaAbs) lines.push(`- 字段 schema（扩展内）：\`${schemaAbs}\``);
