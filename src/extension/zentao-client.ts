@@ -33,15 +33,6 @@ export type ZenTaoBug = {
   [key: string]: unknown;
 };
 
-type ZenTaoEnvelope = {
-  status?: string;
-  data?: unknown;
-  reason?: string;
-  message?: string;
-  locate?: string;
-  md5?: string;
-};
-
 function stripHtml(html: string | undefined): string {
   if (!html) return "";
   return html
@@ -163,24 +154,6 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object"
     ? (value as Record<string, unknown>)
     : null;
-}
-
-function pickString(obj: Record<string, unknown> | null, key: string): string {
-  if (!obj) return "";
-  const value = obj[key];
-  if (value == null) return "";
-  if (typeof value === "string" || typeof value === "number") return String(value);
-  const nested = asRecord(value);
-  if (nested) {
-    if (typeof nested.realname === "string" && nested.realname.trim()) {
-      return nested.realname.trim();
-    }
-    if (typeof nested.account === "string" && nested.account.trim()) {
-      return nested.account.trim();
-    }
-    if (nested.id != null && String(nested.id) !== "0") return String(nested.id);
-  }
-  return "";
 }
 
 /** 解析指派人；users 为 account→姓名 映射时优先显示姓名。 */
@@ -477,18 +450,28 @@ function parseMaybeJson(value: unknown): unknown {
   }
 }
 
+/**
+ * 禅道 16.5+ / 22.x REST API v1 客户端。
+ * 基路径：`/api.php/v1`；鉴权：Header `Token`（由 POST /tokens 换取）。
+ */
 export class ZenTaoClient {
   private baseUrl: string;
   private account: string;
   private password: string;
   private realname = "";
-  private sessionId: string | null = null;
+  private token: string | null = null;
   private loggedIn = false;
+  private loginInflight: Promise<void> | null = null;
 
   constructor(config: Partial<ZenTaoConfig> & { baseUrl: string }) {
     this.baseUrl = config.baseUrl.replace(/\/+$/, "");
     this.account = config.account?.trim() ?? "";
     this.password = config.password ?? "";
+  }
+
+  private apiPath(path: string): string {
+    const suffix = path.startsWith("/") ? path : `/${path}`;
+    return `/api.php/v1${suffix}`;
   }
 
   getBaseUrl(): string {
@@ -500,7 +483,7 @@ export class ZenTaoClient {
   }
 
   isLoggedIn(): boolean {
-    return this.loggedIn && this.hasCredentials();
+    return this.loggedIn && Boolean(this.token) && this.hasCredentials();
   }
 
   getAccount(): string {
@@ -520,7 +503,7 @@ export class ZenTaoClient {
     const next = baseUrl.replace(/\/+$/, "");
     if (next !== this.baseUrl) {
       this.baseUrl = next;
-      this.sessionId = null;
+      this.token = null;
       this.loggedIn = false;
       this.realname = "";
     }
@@ -529,7 +512,7 @@ export class ZenTaoClient {
   setCredentials(account: string, password: string): void {
     this.account = account.trim();
     this.password = password;
-    this.sessionId = null;
+    this.token = null;
     this.loggedIn = false;
     this.realname = "";
   }
@@ -537,143 +520,105 @@ export class ZenTaoClient {
   clearCredentials(): void {
     this.account = "";
     this.password = "";
-    this.sessionId = null;
+    this.token = null;
     this.loggedIn = false;
     this.realname = "";
   }
 
   async loginWithCredentials(account: string, password: string): Promise<void> {
     this.setCredentials(account, password);
-    await this.login();
-  }
-
-  private cookieHeader(): string {
-    if (!this.sessionId) return "";
-    return `zentaosid=${this.sessionId}`;
-  }
-
-  private withSessionQuery(pathOrUrl: string): string {
-    if (!this.sessionId) return pathOrUrl;
-    if (/[?&]zentaosid=/i.test(pathOrUrl)) return pathOrUrl;
-    const join = pathOrUrl.includes("?") ? "&" : "?";
-    return `${pathOrUrl}${join}zentaosid=${encodeURIComponent(this.sessionId)}`;
+    await this.login(true);
   }
 
   private async fetchRaw(
     path: string,
     init: RequestInit = {},
-  ): Promise<{ status: number; text: string; setCookies: string[] }> {
+    options: { withToken?: boolean } = {},
+  ): Promise<{ status: number; text: string }> {
     const absolute = path.startsWith("http")
       ? path
       : `${this.baseUrl}${path.startsWith("/") ? path : `/${path}`}`;
-    const url = this.withSessionQuery(absolute);
 
     const headers = new Headers(init.headers);
-    const cookie = this.cookieHeader();
-    if (cookie) headers.set("Cookie", cookie);
+    if (options.withToken !== false && this.token) {
+      headers.set("Token", this.token);
+    }
     if (init.body && !headers.has("Content-Type")) {
-      headers.set("Content-Type", "application/x-www-form-urlencoded");
+      headers.set("Content-Type", "application/json");
     }
 
-    const response = await fetch(url, { ...init, headers });
+    const response = await fetch(absolute, { ...init, headers });
     const text = await response.text();
-
-    const headerAny = response.headers as Headers & {
-      getSetCookie?: () => string[];
-    };
-    const setCookies =
-      typeof headerAny.getSetCookie === "function"
-        ? headerAny.getSetCookie()
-        : [response.headers.get("set-cookie")].filter(
-          (v): v is string => typeof v === "string" && v.length > 0,
-        );
-
-    return {
-      status: response.status,
-      text,
-      setCookies,
-    };
+    return { status: response.status, text };
   }
 
-  private extractSessionFromSetCookies(setCookies: string[]): string | null {
-    for (const line of setCookies) {
-      const match = /zentaosid=([^;]+)/i.exec(line);
-      if (match?.[1]) return match[1];
-    }
-    return null;
-  }
-
-  private async ensureSession(): Promise<void> {
-    if (this.sessionId) return;
-
-    const { status, text } = await this.fetchRaw("/?mode=getconfig");
-    if (status >= 400) {
-      throw new Error(`获取禅道 session 失败（HTTP ${status}）: ${text.slice(0, 300)}`);
-    }
-
-    let config: { sessionID?: string; sessionName?: string };
+  private parseJsonBody(text: string, context: string): Record<string, unknown> {
+    let parsed: unknown;
     try {
-      config = JSON.parse(text);
+      parsed = JSON.parse(text);
     } catch {
-      throw new Error(`获取禅道 session 失败：响应不是 JSON。原文: ${text.slice(0, 300)}`);
+      throw new Error(`${context}：响应不是 JSON。原文: ${text.slice(0, 300)}`);
     }
-
-    if (!config.sessionID) {
-      throw new Error("获取禅道 session 失败：响应缺少 sessionID");
+    const record = asRecord(parsed);
+    if (!record) {
+      throw new Error(`${context}：响应格式异常。原文: ${text.slice(0, 300)}`);
     }
-    this.sessionId = config.sessionID;
+    return record;
   }
 
-  private async login(): Promise<void> {
+  private readApiError(body: Record<string, unknown>, fallback: string): string {
+    const error = body.error ?? body.message ?? body.reason;
+    if (typeof error === "string" && error.trim()) return error.trim();
+    if (error != null && typeof error !== "object") return String(error);
+    return fallback;
+  }
+
+  private async login(force = false): Promise<void> {
     if (!this.hasCredentials()) {
-      throw new Error(
-        "尚未登录禅道。请先在扩展侧边栏登录后再查询。",
-      );
+      throw new Error("尚未登录禅道。请先在扩展侧边栏登录后再查询。");
+    }
+    if (!force && this.loggedIn && this.token) return;
+    if (this.loginInflight) {
+      await this.loginInflight;
+      if (!force && this.loggedIn && this.token) return;
     }
 
-    await this.ensureSession();
-    if (this.loggedIn) return;
-
-    const body = new URLSearchParams({
-      account: this.account,
-      password: this.password,
-    });
-
-    const { status, text, setCookies } = await this.fetchRaw("/user-login.json", {
-      method: "POST",
-      body: body.toString(),
-    });
-
-    const newSid = this.extractSessionFromSetCookies(setCookies);
-    if (newSid) this.sessionId = newSid;
-
-    let envelope: ZenTaoEnvelope;
+    this.loginInflight = this.doLogin();
     try {
-      envelope = JSON.parse(text);
-    } catch {
+      await this.loginInflight;
+    } finally {
+      this.loginInflight = null;
+    }
+  }
+
+  private async doLogin(): Promise<void> {
+    const { status, text } = await this.fetchRaw(
+      this.apiPath("/tokens"),
+      {
+        method: "POST",
+        body: JSON.stringify({
+          account: this.account,
+          password: this.password,
+        }),
+      },
+      { withToken: false },
+    );
+
+    const body = this.parseJsonBody(text, `禅道登录失败（HTTP ${status}）`);
+    if (status >= 400 || body.error) {
       throw new Error(
-        `禅道登录失败：响应不是 JSON（HTTP ${status}）。原文: ${text.slice(0, 300)}`,
+        `禅道登录失败: ${this.readApiError(body, text.slice(0, 300))}`,
       );
     }
 
-    if (envelope.status === "failed") {
-      throw new Error(
-        `禅道登录失败: ${envelope.reason || envelope.message || text}`,
-      );
+    const token = String(body.token ?? "").trim();
+    if (!token) {
+      throw new Error("禅道登录失败：响应缺少 token");
     }
 
-    // 登录接口偶发仍返回登录表单 JSON；用账号字段或后续受保护请求再判定。
-    const data = parseMaybeJson(envelope.data);
-    const dataObj = asRecord(data);
-    if (dataObj?.title && String(dataObj.title).includes("登录") && !dataObj.user) {
-      throw new Error("禅道登录失败：仍停留在登录页，请检查账号密码");
-    }
-
+    this.token = token;
     this.loggedIn = true;
-    this.applyUserIdentity(dataObj);
-    if (!this.realname) {
-      await this.fetchSelfProfile();
-    }
+    await this.fetchSelfProfile();
   }
 
   private applyUserIdentity(source: Record<string, unknown> | null): void {
@@ -688,87 +633,79 @@ export class ZenTaoClient {
     ).trim();
     const account = String(user.account ?? "").trim();
     if (account) this.account = account;
-    if (realname && realname !== account) {
-      this.realname = realname;
-    } else if (realname) {
-      this.realname = realname;
-    }
+    if (realname) this.realname = realname;
   }
 
   private async fetchSelfProfile(): Promise<void> {
-    // 不走 requestJson，避免登录过程中再次进入 login 递归
-    const candidates = [
-      `/my-profile.json`,
-      `/user-profile.json`,
-      `/user-view-${encodeURIComponent(this.account)}.json`,
-      `/my-index.json`,
-    ];
-    for (const path of candidates) {
-      try {
-        const { status, text } = await this.fetchRaw(path);
-        if (status >= 400) continue;
-        let envelope: ZenTaoEnvelope;
-        try {
-          envelope = JSON.parse(text);
-        } catch {
-          continue;
-        }
-        if (envelope.status === "failed") continue;
-        const data = parseMaybeJson(envelope.data ?? envelope);
-        const record = asRecord(data);
-        const user =
-          asRecord(record?.user) ||
-          asRecord(record?.profile) ||
-          asRecord(asRecord(record?.data)?.user) ||
-          record;
-        const realname = String(user?.realname ?? user?.name ?? "").trim();
-        if (realname) {
-          this.realname = realname;
-          const account = String(user?.account ?? "").trim();
-          if (account) this.account = account;
-          return;
-        }
-      } catch {
-        // try next
-      }
+    try {
+      const data = await this.requestJson(this.apiPath("/user"), {
+        allowRetry: false,
+      });
+      const record = asRecord(data);
+      this.applyUserIdentity(
+        asRecord(record?.profile) || asRecord(record?.user) || record,
+      );
+    } catch {
+      // 个人信息不影响主流程
     }
   }
 
-  private async requestJson(path: string): Promise<unknown> {
+  private async requestJson(
+    path: string,
+    options: { allowRetry?: boolean } = {},
+  ): Promise<unknown> {
     await this.login();
 
     const { status, text } = await this.fetchRaw(path);
-    if (status >= 400) {
-      throw new Error(`禅道接口错误（HTTP ${status} ${path}）: ${text.slice(0, 300)}`);
-    }
-
-    let envelope: ZenTaoEnvelope;
+    let body: Record<string, unknown>;
     try {
-      envelope = JSON.parse(text);
-    } catch {
-      throw new Error(`禅道接口返回非 JSON（${path}）: ${text.slice(0, 300)}`);
+      body = this.parseJsonBody(text, `禅道接口错误（${path}）`);
+    } catch (error) {
+      if (status >= 400) {
+        throw new Error(
+          `禅道接口错误（HTTP ${status} ${path}）: ${text.slice(0, 300)}`,
+        );
+      }
+      throw error;
     }
 
-    if (envelope.status === "failed") {
-      throw new Error(envelope.reason || envelope.message || `请求失败: ${path}`);
-    }
+    const unauthorized =
+      status === 401 ||
+      /unauthorized|未登录|请登录|token\s*(invalid|expired)|无效.*token/i.test(
+        this.readApiError(body, ""),
+      );
 
-    const data = parseMaybeJson(envelope.data ?? envelope);
-
-    // 未登录时常见返回 locate 到登录页
-    const locateObj = asRecord(data);
-    if (locateObj?.locate && String(locateObj.locate).includes("user-login")) {
+    if (unauthorized && options.allowRetry !== false) {
       this.loggedIn = false;
-      this.sessionId = null;
-      await this.login();
-      return this.requestJson(path);
+      this.token = null;
+      await this.login(true);
+      return this.requestJson(path, { allowRetry: false });
     }
 
-    return data;
+    if (status >= 400 || body.error) {
+      throw new Error(
+        this.readApiError(
+          body,
+          `禅道接口错误（HTTP ${status} ${path}）: ${text.slice(0, 300)}`,
+        ),
+      );
+    }
+
+    // 兼容偶发旧 envelope：{ status, data }
+    if (body.status === "failed") {
+      throw new Error(
+        this.readApiError(body, `请求失败: ${path}`),
+      );
+    }
+    if ("data" in body && body.data != null && body.token == null) {
+      return parseMaybeJson(body.data);
+    }
+
+    return body;
   }
 
   async getBug(bugId: number): Promise<ZenTaoBug> {
-    const data = await this.requestJson(`/bug-view-${bugId}.json`);
+    const data = await this.requestJson(this.apiPath(`/bugs/${bugId}`));
     const record = asRecord(data);
     const bug =
       asRecord(record?.bug) ||
@@ -800,139 +737,113 @@ export class ZenTaoClient {
     const limit = options.limit ?? 100;
     const status = options.status || "all";
 
-    // PATH_INFO: bug-browse-{productID}-0-{orderBy}-{recTotal}-{recPerPage}-{pageID}-{browseType}
-    const candidates = [
-      `/bug-browse-${productId}-0-id_desc-0-${limit}-${page}-${status}.json`,
-      `/bug-browse-${productId}-0-status,id_desc-0-${limit}-${page}-${status}.json`,
-      `/bug-browse-${productId}-0-${status}-0-${limit}-${page}.json`,
-      `/bug-browse-${productId}-${status}.json`,
-      `/bug-browse-${productId}.json`,
-      `/bug-browse-${productId}-0-${status}.json`,
-    ];
+    const query = new URLSearchParams({
+      page: String(page),
+      limit: String(limit),
+      status,
+      order: "id_desc",
+    });
 
-    let lastError: unknown;
-    let best: {
-      page: number;
-      total: number;
-      limit: number;
-      bugs: ZenTaoBug[];
-      users: Record<string, string>;
-    } | null = null;
+    const data = await this.requestJson(
+      this.apiPath(`/products/${productId}/bugs?${query.toString()}`),
+    );
+    const record = asRecord(data);
+    const nested = asRecord(record?.data);
+    const bugsRaw =
+      (record?.bugs as unknown) ??
+      (nested?.bugs as unknown) ??
+      [];
 
-    for (const path of candidates) {
-      try {
-        const data = await this.requestJson(path);
-        const record = asRecord(data);
-        const nested = asRecord(record?.data);
-        const bugsRaw =
-          (record?.bugs as unknown) ??
-          (record?.bugList as unknown) ??
-          (nested?.bugs as unknown) ??
-          (nested?.bugList as unknown) ??
-          [];
+    const bugsList = Array.isArray(bugsRaw)
+      ? bugsRaw
+      : Object.values(asRecord(bugsRaw) ?? {});
 
-        const bugsList = Array.isArray(bugsRaw)
-          ? bugsRaw
-          : Object.values(asRecord(bugsRaw) ?? {});
+    const bugs = bugsList
+      .map((item) => asRecord(item))
+      .filter((item): item is Record<string, unknown> => !!item && item.id != null)
+      .map((item) => item as ZenTaoBug);
 
-        const bugs = bugsList
-          .map((item) => asRecord(item))
-          .filter((item): item is Record<string, unknown> => !!item && item.id != null)
-          .map((item) => item as ZenTaoBug);
+    const users = {
+      ...extractUserMap(data),
+      ...extractUsersFromBugs(bugs),
+    };
 
-        const users = extractUserMap(data);
-        const pager = asRecord(record?.pager) ?? asRecord(nested?.pager);
-        const current = {
-          page: Number(pager?.pageID ?? page),
-          total: Number(pager?.recTotal ?? bugs.length),
-          limit: Number(pager?.recPerPage ?? limit),
-          bugs,
-          users,
-        };
-
-        if (
-          !best ||
-          current.bugs.length > best.bugs.length ||
-          Object.keys(current.users).length > Object.keys(best.users).length
-        ) {
-          best = current;
-        }
-        // 已有 bug 且人员字典较全时可提前结束
-        if (current.bugs.length > 0 && Object.keys(current.users).length > 0) {
-          return current;
-        }
-      } catch (error) {
-        lastError = error;
-      }
+    // REST 列表通常不含全量 users；补拉一次用户字典，供侧边栏人员筛选
+    if (Object.keys(users).length < 2) {
+      Object.assign(users, await this.listUserMap());
     }
 
-    if (best && (best.bugs.length > 0 || Object.keys(best.users).length > 0)) {
-      return best;
-    }
-
-    throw lastError instanceof Error
-      ? lastError
-      : new Error(`获取产品 ${productId} 的 Bug 列表失败`);
+    return {
+      page: Number(record?.page ?? nested?.page ?? page),
+      total: Number(record?.total ?? nested?.total ?? bugs.length),
+      limit: Number(record?.limit ?? nested?.limit ?? limit),
+      bugs,
+      users,
+    };
   }
 
-  async listProducts(page = 1, limit = 50): Promise<{
+  async listProducts(page = 1, limit = 100): Promise<{
     page?: number;
     total?: number;
     limit?: number;
     products?: Array<{ id: number | string; name: string; status?: string }>;
   }> {
-    // 不同版本路径差异大；且 products 可能是 id→名称 映射，不能按空结果提前成功返回。
-    const candidates = [
-      `/product-index-no.json`,
-      `/product-index.json`,
-      `/product-all-noclosed.json`,
-      `/product-all-all.json`,
-      `/product-all-noclosed-order_asc-0-0-${limit}-${page}.json`,
-      `/product-all-${page}-${limit}-all.json`,
-      `/product-all.json`,
-      `/product-browse.json`,
-      `/product-all-noclosed-id_asc.json`,
-      `/my-index.json`,
-    ];
-
-    let lastError: unknown;
-    let best: {
-      page?: number;
-      total?: number;
-      limit?: number;
-      products: Array<{ id: number | string; name: string; status?: string }>;
-    } | null = null;
-
-    for (const path of candidates) {
-      try {
-        const data = await this.requestJson(path);
-        const products = normalizeProductList(data);
-        if (!products.length) continue;
-
-        const record = asRecord(data);
-        const pager = asRecord(record?.pager);
-        const current = {
-          page: Number(pager?.pageID ?? page),
-          total: Number(pager?.recTotal ?? products.length),
-          limit: Number(pager?.recPerPage ?? limit),
-          products,
-        };
-        if (!best || current.products.length > best.products.length) {
-          best = current;
-        }
-      } catch (error) {
-        lastError = error;
-      }
+    const query = new URLSearchParams({
+      page: String(page),
+      limit: String(limit),
+    });
+    const data = await this.requestJson(
+      this.apiPath(`/products?${query.toString()}`),
+    );
+    const products = normalizeProductList(data);
+    if (!products.length) {
+      throw new Error(
+        "获取产品列表失败：接口有响应但未能解析出产品。请确认账号有产品权限。",
+      );
     }
 
-    if (best) return best;
-
-    throw lastError instanceof Error
-      ? lastError
-      : new Error(
-        "获取产品列表失败：接口有响应但未能解析出产品。请确认账号有产品权限，或把禅道版本/接口返回发我排查。",
-      );
+    const record = asRecord(data);
+    return {
+      page: Number(record?.page ?? page),
+      total: Number(record?.total ?? products.length),
+      limit: Number(record?.limit ?? limit),
+      products,
+    };
   }
+
+  /** 拉取用户 account→姓名 映射（用于人员筛选）。失败时返回空对象。 */
+  async listUserMap(limit = 200): Promise<Record<string, string>> {
+    try {
+      const query = new URLSearchParams({
+        browse: "",
+        page: "1",
+        limit: String(limit),
+      });
+      const data = await this.requestJson(
+        this.apiPath(`/users?${query.toString()}`),
+      );
+      return extractUserMap(data);
+    } catch {
+      return {};
+    }
+  }
+}
+
+/** 从 Bug 列表里的人员对象补全 account→姓名。 */
+function extractUsersFromBugs(bugs: ZenTaoBug[]): Record<string, string> {
+  const map: Record<string, string> = {};
+  const fields = ["openedBy", "assignedTo", "resolvedBy", "closedBy", "lastEditedBy"];
+  for (const bug of bugs) {
+    const raw = bug as Record<string, unknown>;
+    for (const field of fields) {
+      const person = asRecord(raw[field]);
+      if (!person) continue;
+      const account = String(person.account ?? "").trim();
+      const name = String(person.realname ?? person.name ?? account).trim();
+      if (account && name) map[account] = name;
+    }
+  }
+  return map;
 }
 
 /** 兼容 products 为对象映射 / 数组，以及 productStats 详情列表。 */
