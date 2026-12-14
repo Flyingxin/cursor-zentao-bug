@@ -326,6 +326,33 @@ export class FixLogStore {
     await this.persist();
   }
 
+  /** 删除单个登记 Bug（含其时间线）。返回是否删除成功。 */
+  async deleteBug(bugRecordId: string): Promise<boolean> {
+    const id = String(bugRecordId || "").trim();
+    if (!id) return false;
+    const before = this.cache.bugs.length;
+    this.cache.bugs = this.cache.bugs.filter((b) => b.id !== id);
+    if (this.cache.bugs.length === before) return false;
+    await this.persist();
+    return true;
+  }
+
+  /**
+   * 按产品名删除该产品下全部登记 Bug。
+   * @returns 删除条数
+   */
+  async deleteBugsByProduct(product: string): Promise<number> {
+    const name = String(product || "").trim();
+    if (!name) return 0;
+    const before = this.cache.bugs.length;
+    this.cache.bugs = this.cache.bugs.filter(
+      (b) => productLabelOf(b) !== name,
+    );
+    const removed = before - this.cache.bugs.length;
+    if (removed > 0) await this.persist();
+    return removed;
+  }
+
   async openLogFile(): Promise<void> {
     const uri = this.logUri;
     if (this.cache.bugs.length === 0) {
@@ -334,4 +361,8 @@ export class FixLogStore {
     const doc = await vscode.workspace.openTextDocument(uri);
     await vscode.window.showTextDocument(doc, { preview: false });
   }
+}
+
+function productLabelOf(bug: BugFixRecord): string {
+  return (bug.product || "").trim() || "未命名产品";
 }

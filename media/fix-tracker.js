@@ -515,19 +515,33 @@
 
     const head = document.createElement("div");
     head.className = "bug-head";
-    head.innerHTML = `
-      <div class="tree-row">
-        <span class="tree-twistie" aria-hidden="true">${open ? "▼" : "▶"}</span>
-        <div class="tree-main">
-          <div class="bug-meta">
-            <span class="badge">Bug #${escapeHtml(String(bug.bugId))}</span>
-            ${statusBadge}
-          </div>
-          <div class="bug-title">${escapeHtml(bug.bugTitle || "（无标题）")}</div>
-          <div class="bug-sub">更新于 ${formatTime(bug.updatedAt)}</div>
+
+    const row = document.createElement("div");
+    row.className = "tree-row";
+    row.innerHTML = `
+      <span class="tree-twistie" aria-hidden="true">${open ? "▼" : "▶"}</span>
+      <div class="tree-main">
+        <div class="bug-meta">
+          <span class="badge">Bug #${escapeHtml(String(bug.bugId))}</span>
+          ${statusBadge}
         </div>
+        <div class="bug-title">${escapeHtml(bug.bugTitle || "（无标题）")}</div>
+        <div class="bug-sub">更新于 ${formatTime(bug.updatedAt)}</div>
       </div>
     `;
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "ghost btn-sm btn-danger tree-action";
+    delBtn.textContent = "删除";
+    delBtn.title = "删除本条登记（仅本机跟进，不影响禅道）";
+    delBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      post("deleteBug", { bugRecordId: bug.id });
+    });
+
+    row.appendChild(delBtn);
+    head.appendChild(row);
     head.addEventListener("click", () => {
       state.openBugId = open ? null : bug.id;
       saveState();
@@ -614,6 +628,16 @@
           </div>
         </div>
       `;
+      const clearBtn = document.createElement("button");
+      clearBtn.type = "button";
+      clearBtn.className = "ghost btn-sm btn-danger tree-action";
+      clearBtn.textContent = "一键删除";
+      clearBtn.title = `删除「${product}」下全部登记 Bug（仅本机跟进，不影响禅道）`;
+      clearBtn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        post("deleteProductBugs", { product });
+      });
+      head.appendChild(clearBtn);
       head.addEventListener("click", () => {
         toggleProduct(product, !expanded);
       });

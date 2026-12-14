@@ -103,8 +103,24 @@ button.ghost {
   color: var(--vscode-foreground);
 }
 
+button.btn-danger {
+  color: var(--vscode-errorForeground, #f14c4c);
+  border-color: color-mix(in srgb, var(--vscode-errorForeground, #f14c4c) 45%, var(--line));
+}
+
+button.btn-danger:hover {
+  background: color-mix(in srgb, var(--vscode-errorForeground, #f14c4c) 14%, transparent);
+  filter: none;
+}
+
 button:hover { filter: brightness(1.08); }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.tree-action {
+  flex-shrink: 0;
+  margin-left: auto;
+  align-self: center;
+}
 
 .search {
   width: 100%;

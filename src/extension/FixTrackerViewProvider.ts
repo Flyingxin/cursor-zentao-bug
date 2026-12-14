@@ -549,6 +549,54 @@ export class FixTrackerViewProvider implements vscode.WebviewViewProvider {
           "cancelled",
         );
         break;
+      case "deleteBug": {
+        const bugRecordId = String(message.bugRecordId ?? "").trim();
+        const bug = this.store.data.bugs.find((b) => b.id === bugRecordId);
+        if (!bug) {
+          this.notify("未找到该登记 Bug", "warn");
+          break;
+        }
+        const ok = await vscode.window.showWarningMessage(
+          `删除登记 Bug #${bug.bugId}「${bug.bugTitle || "无标题"}」？仅清除本机跟进记录，不影响禅道。`,
+          { modal: true },
+          "删除",
+        );
+        if (ok !== "删除") break;
+        const deleted = await this.store.deleteBug(bugRecordId);
+        this.notify(
+          deleted ? `已删除登记 Bug #${bug.bugId}` : "未找到该登记 Bug",
+          deleted ? "info" : "warn",
+        );
+        break;
+      }
+      case "deleteProductBugs": {
+        const product = String(message.product ?? "").trim();
+        if (!product) {
+          this.notify("产品名为空，无法删除", "warn");
+          break;
+        }
+        const count = this.store.data.bugs.filter(
+          (b) => ((b.product || "").trim() || "未命名产品") === product,
+        ).length;
+        if (!count) {
+          this.notify(`「${product}」下没有登记 Bug`, "warn");
+          break;
+        }
+        const ok = await vscode.window.showWarningMessage(
+          `一键删除产品「${product}」下全部 ${count} 条登记 Bug？仅清除本机跟进记录，不影响禅道。`,
+          { modal: true },
+          "全部删除",
+        );
+        if (ok !== "全部删除") break;
+        const removed = await this.store.deleteBugsByProduct(product);
+        this.notify(
+          removed > 0
+            ? `已删除「${product}」下 ${removed} 条登记 Bug`
+            : `「${product}」下没有可删记录`,
+          removed > 0 ? "info" : "warn",
+        );
+        break;
+      }
       default:
         break;
     }
