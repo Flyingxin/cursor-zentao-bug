@@ -541,6 +541,8 @@ export class ZenTaoClient {
 
     const headers = new Headers(init.headers);
     if (options.withToken !== false && this.token) {
+      // REST v1 登录态存在 tmp/apisession；只允许 Header Token。
+      // 若再带 ?zentaosid= 或 Cookie，框架会切到网页 session 目录，Token 对不上 → Unauthorized。
       headers.set("Token", this.token);
     }
     if (init.body && !headers.has("Content-Type")) {
@@ -691,13 +693,22 @@ export class ZenTaoClient {
       );
     }
 
-    // 兼容偶发旧 envelope：{ status, data }
-    if (body.status === "failed") {
-      throw new Error(
-        this.readApiError(body, `请求失败: ${path}`),
-      );
+    // 兼容偶发旧 envelope：{ status, data }；勿把业务字段 status（如 bug 状态）当成失败
+    const envelopeStatus = body.status;
+    if (envelopeStatus === "failed" || envelopeStatus === "fail") {
+      throw new Error(this.readApiError(body, `请求失败: ${path}`));
     }
-    if ("data" in body && body.data != null && body.token == null) {
+    // 仅当看起来是旧版外壳（带 md5 / locate，或 data 内已有列表字段）时才解包
+    if (
+      "data" in body &&
+      body.data != null &&
+      body.token == null &&
+      (body.md5 != null ||
+        body.locate != null ||
+        envelopeStatus === "success" ||
+        envelopeStatus === 1 ||
+        envelopeStatus === "1")
+    ) {
       return parseMaybeJson(body.data);
     }
 

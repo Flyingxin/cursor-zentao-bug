@@ -280,8 +280,16 @@ export class ZenTaoSession {
       }),
     );
 
+    const fetchErrors: string[] = [];
     for (const item of results) {
-      if (item.status !== "fulfilled") continue;
+      if (item.status !== "fulfilled") {
+        fetchErrors.push(
+          item.reason instanceof Error
+            ? item.reason.message
+            : String(item.reason),
+        );
+        continue;
+      }
       const { product, result } = item.value;
       Object.assign(mergedUsers, result.users || {});
       total += Number(result.total || result.bugs.length);
@@ -302,6 +310,17 @@ export class ZenTaoSession {
           productName: product.name,
         });
       }
+    }
+
+    // 全部产品都失败时，不要静默成「0 条」
+    if (
+      productTargets.length > 0 &&
+      mergedBugs.length === 0 &&
+      fetchErrors.length === productTargets.length
+    ) {
+      throw new Error(
+        `拉取 Bug 列表失败：${fetchErrors[0] || "未知错误"}`,
+      );
     }
 
     let bugs = mergedBugs;
